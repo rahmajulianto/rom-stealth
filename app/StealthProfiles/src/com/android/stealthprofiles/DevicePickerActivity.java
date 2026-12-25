@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -253,9 +254,15 @@ public class DevicePickerActivity extends Activity {
                                 DeviceItem it = new DeviceItem();
                                 it.lineNum = idx;
                                 it.brand = p[0];
-                                it.marketing = p[1];
-                                it.model = p[2];
-                                it.device = p[3];
+                                if ("Stock".equals(it.brand)) {
+                                    it.marketing = "Stock (" + Build.MODEL + ")";
+                                    it.model = Build.MODEL;
+                                    it.device = Build.DEVICE;
+                                } else {
+                                    it.marketing = p[1];
+                                    it.model = p[2];
+                                    it.device = p[3];
+                                }
                                 it.searchBlob = (it.brand + " " + it.marketing + " " + it.model + " " + it.device).toLowerCase();
                                 items.add(it);
                             }
@@ -327,7 +334,7 @@ public class DevicePickerActivity extends Activity {
     private void selectDevice(DeviceItem it) {
         Intent res = new Intent();
         String key = "Stock".equals(it.brand) ? "stock" : ("db:" + it.lineNum);
-        String lbl = "Stock".equals(it.brand) ? "Stock (MI 6X)" : (it.brand + " " + it.marketing);
+        String lbl = "Stock".equals(it.brand) ? ("Stock (" + Build.MODEL + ")") : (it.brand + " " + it.marketing);
         res.putExtra(RESULT_PRESET_KEY, key);
         res.putExtra(RESULT_LABEL, lbl);
         setResult(RESULT_OK, res);

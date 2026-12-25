@@ -92,6 +92,35 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
             dry_run=dry_run,
             reference_patch=f"{REF_DIR}/fwb_PackageManagerService.patch",
         ))
+        res.append(apply_anchor_variants(
+            pms,
+            "services.PMS.PostResolutionFilter",
+            "/* rom_stealth_post_resolution_filter */",
+            [
+                (
+                    "aosp10-applyPostResolutionFilter",
+                    """        for (int i = resolveInfos.size() - 1; i >= 0; i--) {
+            final ResolveInfo info = resolveInfos.get(i);
+            // remove locally resolved instant app web results when disabled""",
+                    """        for (int i = resolveInfos.size() - 1; i >= 0; i--) {
+            final ResolveInfo info = resolveInfos.get(i);
+            /* rom_stealth_post_resolution_filter */
+            if (UserHandle.getAppId(filterCallingUid) >= Process.FIRST_APPLICATION_UID) {
+                final ComponentInfo ci = info.getComponentInfo();
+                if (ci != null && ci.packageName != null) {
+                    final PackageSetting rsPs = mSettings.mPackages.get(ci.packageName);
+                    if (rsPs != null && filterAppAccessLPr(rsPs, filterCallingUid, userId)) {
+                        resolveInfos.remove(i);
+                        continue;
+                    }
+                }
+            }
+            // remove locally resolved instant app web results when disabled""",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fwb_PackageManagerService.patch",
+        ))
     elif env.pms_kind == "computer-a13+" and env.pms_filter_path:
         res.append(PatchResult(
             "services.PMS.HideAppList",
@@ -165,4 +194,5 @@ def audit_services(env: AospEnvironment) -> List[PatchResult]:
     ]
     if env.pms_filter_path:
         res.append(audit_marker(env.pms_filter_path, "services.PMS", "isCallerInRomStealthAppListLPr"))
+        res.append(audit_marker(env.pms_filter_path, "services.PMS.PostResolutionFilter", "rom_stealth_post_resolution_filter"))
     return res

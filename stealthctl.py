@@ -65,6 +65,7 @@ def audit_native(env: AospEnvironment) -> List[PatchResult]:
     dst_dir = env.aosp_root / "external/stealth_native"
     return [
         audit_marker(dst_dir / "libstealth_prop.c", "native.libstealth_prop", "is_hidden_oem_prop"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.auto_detect", "detect_host_device"),
         audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.live_ssaid", "rom_stealth_ssaid_"),
         audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.selinux_ctx", "get_app_selinux_ctx"),
         audit_marker(dst_dir / "Android.bp", "native.Android.bp", "libandroid_prop_compat"),
@@ -72,43 +73,31 @@ def audit_native(env: AospEnvironment) -> List[PatchResult]:
 
 
 def apply_app(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
+    src_dir = REPO_ROOT / "app/StealthProfiles"
     dst_dir = env.aosp_root / "packages/apps/StealthProfiles"
     res: List[PatchResult] = []
-    res.append(copy_file_idempotent(
-        REPO_ROOT / "app/StealthProfiles/prebuilt/StealthProfiles_v27_api29.apk",
-        dst_dir / "StealthProfiles.apk",
-        "app.StealthProfiles.apk",
-        dry_run=dry_run,
-    ))
-    mk_content = (
-        "LOCAL_PATH := $(call my-dir)\n"
-        "include $(CLEAR_VARS)\n"
-        "LOCAL_MODULE := StealthProfiles\n"
-        "LOCAL_SRC_FILES := StealthProfiles.apk\n"
-        "LOCAL_MODULE_CLASS := APPS\n"
-        "LOCAL_MODULE_SUFFIX := $(COMMON_ANDROID_PACKAGE_SUFFIX)\n"
-        "LOCAL_CERTIFICATE := platform\n"
-        "LOCAL_PRIVILEGED_MODULE := true\n"
-        "LOCAL_REQUIRED_MODULES := libandroid_prop_compat sys_cfg_ctl sys_cfg_sync stealth_devices.db\n"
-        "include $(BUILD_PREBUILT)\n"
-    )
-    mk_dst = dst_dir / "Android.mk"
-    if mk_dst.is_file() and mk_dst.read_text(encoding="utf-8", errors="ignore").strip() == mk_content.strip():
-        res.append(PatchResult("app.StealthProfiles.mk", str(mk_dst), "ALREADY", "Android.mk identical"))
-    elif dry_run:
-        res.append(PatchResult("app.StealthProfiles.mk", str(mk_dst), "DRY_RUN", "Would write Android.mk"))
-    else:
-        mk_dst.parent.mkdir(parents=True, exist_ok=True)
-        mk_dst.write_text(mk_content, encoding="utf-8", newline="\n")
-        res.append(PatchResult("app.StealthProfiles.mk", str(mk_dst), "APPLIED", "Wrote Android.mk"))
+    for f in sorted(src_dir.rglob("*")):
+        if not f.is_file():
+            continue
+        if "prebuilt" in f.parts or "__pycache__" in f.parts:
+            continue
+        rel = f.relative_to(src_dir)
+        res.append(copy_file_idempotent(f, dst_dir / rel, f"app.{rel.name}", dry_run=dry_run))
     return res
 
 
 def audit_app(env: AospEnvironment) -> List[PatchResult]:
-    apk = env.aosp_root / "packages/apps/StealthProfiles/StealthProfiles.apk"
-    if not apk.is_file():
-        return [PatchResult("app.StealthProfiles", str(apk), "MISSING", "StealthProfiles.apk not installed")]
-    return [PatchResult("app.StealthProfiles", str(apk), "OK", f"Installed ({apk.stat().st_size} bytes)")]
+    dst_dir = env.aosp_root / "packages/apps/StealthProfiles"
+    src_detail = dst_dir / "src/com/android/stealthprofiles/AppProfileDetailActivity.java"
+    if src_detail.is_file():
+        return [
+            audit_marker(src_detail, "app.StealthProfiles.source", "getHostHardwareLabel"),
+            audit_marker(dst_dir / "Android.mk", "app.StealthProfiles.mk", "BUILD_PACKAGE"),
+        ]
+    apk = dst_dir / "StealthProfiles.apk"
+    if apk.is_file():
+        return [PatchResult("app.StealthProfiles", str(apk), "OK", f"Prebuilt installed ({apk.stat().st_size} bytes)")]
+    return [PatchResult("app.StealthProfiles", str(dst_dir), "MISSING", "StealthProfiles source/APK not installed")]
 
 
 MODULE_APPLIERS = {
@@ -301,13 +290,50 @@ def _adb(serial: Optional[str], shell_cmd: str) -> Tuple[int, str]:
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def cmd_gen_otacerts(args: argparse.Namespace) -> int:
+    import tempfile
+    import zipfile
+    signers = json.loads((REPO_ROOT / "config/oem_signers.json").read_text(encoding="utf-8"))["signers"]
+    oem_key = args.oem.strip().lower()
+    if oem_key in ("redmi", "poco"):
+        oem_key = "xiaomi"
+    elif oem_key == "honor":
+        oem_key = "huawei"
+    elif oem_key == "iqoo":
+        oem_key = "vivo"
+    dn = signers.get(oem_key, signers["google"])
+    subj = f"/C={dn['C']}/ST={dn['ST']}/L={dn['L']}/O={dn['O']}/OU={dn['OU']}/CN={dn['CN']}"
+    out_zip = Path(args.output)
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        key_p = Path(td) / "key.pem"
+        crt_p = Path(td) / "releasekey.x509.pem"
+        cmd = [
+            "openssl", "req", "-x509", "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-nodes", "-days", "9125",
+            "-subj", subj,
+            "-keyout", str(key_p),
+            "-out", str(crt_p),
+        ]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode != 0:
+            print(f"ERR: openssl failed (rc={p.returncode}): {p.stderr.strip()}", file=sys.stderr)
+            return 1
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(crt_p, arcname="releasekey.x509.pem")
+    print(f"Generated OEM-coherent otacerts.zip ({subj}) -> {out_zip}")
+    return 0
+
+
 def cmd_verify_device(args: argparse.Namespace) -> int:
     checks = [
         ("boot_completed", "getprop sys.boot_completed", lambda o: o.strip() == "1"),
         ("selinux_enforcing", "getenforce", lambda o: o.strip() == "Enforcing"),
         ("stealth_daemon", "getprop init.svc.sys_cfg_sync", lambda o: o.strip() == "running"),
         ("no_ro_build_selinux", "getprop ro.build.selinux", lambda o: o.strip() == ""),
-        ("stealth_profiles_apk", "pm path com.android.stealthprofiles", lambda o: "StealthProfiles.apk" in o),
+        ("bootloader_not_unknown", "getprop ro.bootloader", lambda o: o.strip() not in ("", "unknown")),
+        ("stealth_profiles_apk", "pm path com.android.stealthprofiles", lambda o: "StealthProfiles" in o),
         ("rootfs_metadata_linkerconfig", "ls -d /metadata /linkerconfig", lambda o: "/metadata" in o and "/linkerconfig" in o),
         ("kernel_uname_clean", "uname -a", lambda o: not re.search(r"dirty|lineage|nad|nusantara|labubu|serverhive|eng\.", o, re.I)),
         (
@@ -361,6 +387,11 @@ def main() -> int:
     p_dev = sub.add_parser("verify-device", help="Run live ADB verification checks against a device")
     p_dev.add_argument("--serial", default=None)
     p_dev.set_defaults(func=cmd_verify_device)
+
+    p_ota = sub.add_parser("gen-otacerts", help="Generate an OEM-coherent release otacerts.zip")
+    p_ota.add_argument("output")
+    p_ota.add_argument("--oem", default="google", help="OEM key from config/oem_signers.json (xiaomi, samsung, oppo, google, ...)")
+    p_ota.set_defaults(func=cmd_gen_otacerts)
 
     args = ap.parse_args()
     return args.func(args)

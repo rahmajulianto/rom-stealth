@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -56,10 +57,24 @@ public class AppProfileDetailActivity extends Activity {
     private TextView mBtnNewProfile;
     private TextView mBtnPreset;
     private TextView mBtnRegen;
+    private TextView mBtnBackupTar;
+    private TextView mBtnRestoreTar;
     private TextView mBtnClean;
     private TextView mBtnLaunch;
     private boolean mSuppressEvents = false;
     private boolean mBusy = false;
+
+    private static String getHostHardwareLabel() {
+        String board = Build.BOARD;
+        String hw = Build.HARDWARE;
+        if (!TextUtils.isEmpty(board) && !"unknown".equalsIgnoreCase(board)) {
+            return board.toUpperCase(java.util.Locale.US);
+        }
+        if (!TextUtils.isEmpty(hw) && !"unknown".equalsIgnoreCase(hw)) {
+            return hw.toUpperCase(java.util.Locale.US);
+        }
+        return "STOCK";
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,7 +126,7 @@ public class AppProfileDetailActivity extends Activity {
         mErrorBox.setVisibility(View.GONE);
         root.addView(mErrorBox);
 
-        // CEOS 11.3 Hero Card (24dp soft surface + App Icon + Badge + 2x2 White Identity Chips)
+        // Hero Card (24dp soft surface + App Icon + Badge + 2x2 Identity Chips)
         LinearLayout heroWrap = new LinearLayout(this);
         heroWrap.setOrientation(LinearLayout.VERTICAL);
         heroWrap.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(16));
@@ -227,6 +242,25 @@ public class AppProfileDetailActivity extends Activity {
         actRow.addView(mBtnLaunch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(actRow);
 
+        LinearLayout bkRow = new LinearLayout(this);
+        bkRow.setOrientation(LinearLayout.HORIZONTAL);
+        bkRow.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6));
+
+        mBtnBackupTar = ui.makePillButton("Backup (.tar.gz)", 2);
+        mBtnBackupTar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!mBusy) showBackupTarDialog(); }
+        });
+        LinearLayout.LayoutParams bk1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bk1.rightMargin = ui.dp(10);
+        bkRow.addView(mBtnBackupTar, bk1);
+
+        mBtnRestoreTar = ui.makePillButton("Restore (.tar.gz)", 0);
+        mBtnRestoreTar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!mBusy) showRestoreTarDialog(); }
+        });
+        bkRow.addView(mBtnRestoreTar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(bkRow);
+
         LinearLayout cleanWrap = new LinearLayout(this);
         cleanWrap.setOrientation(LinearLayout.HORIZONTAL);
         cleanWrap.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(8));
@@ -321,6 +355,8 @@ public class AppProfileDetailActivity extends Activity {
         mBtnNewProfile.setAlpha(alpha);
         mBtnPreset.setAlpha(alpha);
         mBtnRegen.setAlpha(alpha);
+        if (mBtnBackupTar != null) mBtnBackupTar.setAlpha(alpha);
+        if (mBtnRestoreTar != null) mBtnRestoreTar.setAlpha(alpha);
         if (mBtnClean != null) mBtnClean.setAlpha(alpha);
         mSwNative.setEnabled(!busy);
         mSwHideApps.setEnabled(!busy);
@@ -393,12 +429,15 @@ public class AppProfileDetailActivity extends Activity {
         mActiveProfile = st.containsKey("ACTIVE") ? st.get("ACTIVE") : "default";
         mCurrentPreset = st.containsKey("PRESET") ? st.get("PRESET") : "stock";
         String profs = st.containsKey("PROFILES") ? st.get("PROFILES") : "default";
-        String model = st.containsKey("MODEL") ? st.get("MODEL") : "MI 6X";
-        String device = st.containsKey("DEVICE") ? st.get("DEVICE") : "wayne";
+        String hostModel = !TextUtils.isEmpty(Build.MODEL) ? Build.MODEL : "Android";
+        String hostDevice = !TextUtils.isEmpty(Build.DEVICE) ? Build.DEVICE : "generic";
+        String hostHw = getHostHardwareLabel();
+        String model = (st.containsKey("MODEL") && !TextUtils.isEmpty(st.get("MODEL"))) ? st.get("MODEL") : hostModel;
+        String device = (st.containsKey("DEVICE") && !TextUtils.isEmpty(st.get("DEVICE"))) ? st.get("DEVICE") : hostDevice;
         String ssaid = st.containsKey("SSAID") ? st.get("SSAID") : "Stock";
         String soc = st.containsKey("SOC_SERIAL") ? ("0x" + st.get("SOC_SERIAL")) : "Masked (0x0)";
         String ramMb = st.containsKey("RAM_MB") ? st.get("RAM_MB") : "0";
-        String cpuHw = st.containsKey("CPU_HW") ? st.get("CPU_HW") : "SDM660";
+        String cpuHw = (st.containsKey("CPU_HW") && !TextUtils.isEmpty(st.get("CPU_HW"))) ? st.get("CPU_HW") : hostHw;
 
         mHeroSub.setText("Profile: " + mActiveProfile + " • UID " + mUid);
 
@@ -422,7 +461,7 @@ public class AppProfileDetailActivity extends Activity {
             hwShort = hwShort + " • " + (Integer.parseInt(ramMb) / 1024) + "GB";
         }
         populateChipGrid(
-            isProtected ? (model + " (" + device + ")") : "MI 6X (Stock)",
+            isProtected ? (model + " (" + device + ")") : (hostModel + " (" + hostDevice + ")"),
             isProtected ? ssaid : "System default",
             soc,
             hwShort
@@ -660,6 +699,159 @@ public class AppProfileDetailActivity extends Activity {
                     runCtl("cleanup " + mPkg,
                         "Cleaning residue & caches...",
                         "Cleaned hidden /sdcard/ residue & app caches");
+                }
+            }
+        );
+    }
+
+    private void showBackupTarDialog() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        final CheckBox cbExt = new CheckBox(this);
+        cbExt.setText("Include /sdcard/Android/data/" + mPkg);
+        cbExt.setTextColor(ui.textPrimary);
+        cbExt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cbExt.setChecked(false);
+        body.addView(cbExt);
+
+        final EditText etNotes = new EditText(this);
+        etNotes.setHint("Optional backup note...");
+        etNotes.setHintTextColor(ui.textSecondary);
+        etNotes.setTextColor(ui.textPrimary);
+        etNotes.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        etNotes.setSingleLine(true);
+        etNotes.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        etNotes.setBackground(ui.roundedSurface(ui.cardBg, ui.chipBorder, 14));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = ui.dp(10);
+        body.addView(etNotes, nlp);
+
+        ui.showMd3Dialog(
+            this,
+            "Backup Profile (.tar.gz)",
+            "Archives '" + mActiveProfile + "' into /sdcard/StealthBackups/" + mPkg + "/ (data, KeyStore, SSAID & device identity).",
+            body,
+            "Backup",
+            false,
+            new Runnable() {
+                @Override public void run() {
+                    String incExt = cbExt.isChecked() ? "1" : "0";
+                    String note = etNotes.getText().toString().trim().replaceAll("[^a-zA-Z0-9 _.,-]", "");
+                    String cmd = "backup-tar " + mPkg + " " + mActiveProfile + " " + incExt;
+                    if (!note.isEmpty()) cmd = cmd + " " + note.replace(' ', '_');
+                    runCtl(cmd, "Creating .tar.gz backup...", "Saved .tar.gz to /sdcard/StealthBackups/");
+                }
+            }
+        );
+    }
+
+    private void showRestoreTarDialog() {
+        setBusy(true, "Scanning backups...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String raw = ProfileBridge.exec(AppProfileDetailActivity.this, "list-backups " + mPkg);
+                final List<String[]> items = new ArrayList<String[]>();
+                if (raw != null && !raw.startsWith("ERR:")) {
+                    for (String line : raw.split("\n")) {
+                        line = line.trim();
+                        if (line.isEmpty() || "BACKUPS_END".equals(line)) continue;
+                        String[] p = line.split("\\|", -1);
+                        if (p.length >= 5) items.add(p);
+                    }
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false, null);
+                        if (items.isEmpty()) {
+                            ui.showMd3Dialog(
+                                AppProfileDetailActivity.this,
+                                "No Backups Found",
+                                "No .tar.gz archives found in /sdcard/StealthBackups/ or /sdcard/KuySpoof/ for " + mPkg + ".",
+                                null,
+                                null,
+                                false,
+                                null
+                            );
+                            return;
+                        }
+                        LinearLayout listBox = new LinearLayout(AppProfileDetailActivity.this);
+                        listBox.setOrientation(LinearLayout.VERTICAL);
+                        for (final String[] it : items) {
+                            LinearLayout row = new LinearLayout(AppProfileDetailActivity.this);
+                            row.setOrientation(LinearLayout.HORIZONTAL);
+                            row.setGravity(Gravity.CENTER_VERTICAL);
+                            row.setPadding(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
+                            row.setBackground(ui.roundedSurface(ui.cardBg, ui.chipBorder, 14));
+                            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            rlp.bottomMargin = ui.dp(8);
+
+                            LinearLayout col = new LinearLayout(AppProfileDetailActivity.this);
+                            col.setOrientation(LinearLayout.VERTICAL);
+                            TextView t1 = new TextView(AppProfileDetailActivity.this);
+                            t1.setText(it[0]);
+                            t1.setTextColor(ui.textPrimary);
+                            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                            t1.setTypeface(null, Typeface.BOLD);
+                            t1.setSingleLine(true);
+                            t1.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                            col.addView(t1);
+
+                            long szKb = 0;
+                            try { szKb = Long.parseLong(it[2]) / 1024L; } catch (Throwable ignored) {}
+                            String sub = it[4] + " • " + szKb + " KB";
+                            if (it.length > 5 && !TextUtils.isEmpty(it[5])) sub = sub + " • " + it[5];
+                            TextView t2 = new TextView(AppProfileDetailActivity.this);
+                            t2.setText(sub);
+                            t2.setTextColor(ui.textSecondary);
+                            t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                            t2.setSingleLine(true);
+                            t2.setEllipsize(TextUtils.TruncateAt.END);
+                            col.addView(t2);
+                            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                            TextView btnRst = ui.makePillButton("Restore", 2);
+                            btnRst.setMinimumHeight(ui.dp(34));
+                            btnRst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                            btnRst.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+                            btnRst.setOnClickListener(new View.OnClickListener() {
+                                @Override public void onClick(View v) { confirmRestoreTar(it[0], it[1]); }
+                            });
+                            row.addView(btnRst);
+                            listBox.addView(row, rlp);
+                        }
+                        ScrollView sv = new ScrollView(AppProfileDetailActivity.this);
+                        sv.addView(listBox);
+                        ui.showMd3Dialog(
+                            AppProfileDetailActivity.this,
+                            "Restore Backup (.tar.gz)",
+                            "Restores app data, KeyStore, SSAID, and device identity into '" + mActiveProfile + "'.",
+                            sv,
+                            null,
+                            false,
+                            null
+                        );
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void confirmRestoreTar(final String fileName, final String fullPath) {
+        ui.showMd3Dialog(
+            this,
+            "Restore '" + fileName + "'?",
+            "Overwrites current data of profile '" + mActiveProfile + "' and restores archived SSAID and identity.",
+            null,
+            "Restore",
+            true,
+            new Runnable() {
+                @Override public void run() {
+                    runCtl("restore-tar " + mPkg + " " + fullPath + " " + mActiveProfile,
+                        "Restoring " + fileName + "...",
+                        "Restored " + fileName);
                 }
             }
         );

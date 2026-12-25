@@ -256,6 +256,53 @@ update_os_ssaid() {
     fi
 }
 
+detect_host_device() {
+    HOST_MODEL="$(getprop ro.product.model 2>/dev/null)"
+    [ -z "$HOST_MODEL" ] && HOST_MODEL="$(getprop ro.product.vendor.model 2>/dev/null)"
+    [ -z "$HOST_MODEL" ] && HOST_MODEL="$(getprop ro.product.system.model 2>/dev/null)"
+    [ -z "$HOST_MODEL" ] && HOST_MODEL="Android"
+
+    HOST_BRAND="$(getprop ro.product.brand 2>/dev/null)"
+    [ -z "$HOST_BRAND" ] && HOST_BRAND="$(getprop ro.product.vendor.brand 2>/dev/null)"
+    [ -z "$HOST_BRAND" ] && HOST_BRAND="Android"
+
+    HOST_MANUF="$(getprop ro.product.manufacturer 2>/dev/null)"
+    [ -z "$HOST_MANUF" ] && HOST_MANUF="$(getprop ro.product.vendor.manufacturer 2>/dev/null)"
+    [ -z "$HOST_MANUF" ] && HOST_MANUF="$HOST_BRAND"
+
+    HOST_DEVICE="$(getprop ro.product.device 2>/dev/null)"
+    [ -z "$HOST_DEVICE" ] && HOST_DEVICE="$(getprop ro.product.vendor.device 2>/dev/null)"
+    [ -z "$HOST_DEVICE" ] && HOST_DEVICE="generic"
+
+    HOST_PRODUCT="$(getprop ro.product.name 2>/dev/null)"
+    [ -z "$HOST_PRODUCT" ] && HOST_PRODUCT="$(getprop ro.product.vendor.name 2>/dev/null)"
+    [ -z "$HOST_PRODUCT" ] && HOST_PRODUCT="$HOST_DEVICE"
+
+    HOST_BOARD="$(getprop ro.product.board 2>/dev/null)"
+    HOST_PLATFORM="$(getprop ro.board.platform 2>/dev/null)"
+    [ -z "$HOST_BOARD" ] && HOST_BOARD="${HOST_PLATFORM:-$HOST_DEVICE}"
+    [ -z "$HOST_PLATFORM" ] && HOST_PLATFORM="$HOST_BOARD"
+
+    HOST_HARDWARE="$(getprop ro.hardware 2>/dev/null)"
+    [ -z "$HOST_HARDWARE" ] && HOST_HARDWARE="$(getprop ro.boot.hardware 2>/dev/null)"
+    [ -z "$HOST_HARDWARE" ] && HOST_HARDWARE="$HOST_PLATFORM"
+
+    HOST_FP="$(getprop ro.build.fingerprint 2>/dev/null)"
+    [ -z "$HOST_FP" ] && HOST_FP="$(getprop ro.system.build.fingerprint 2>/dev/null)"
+
+    HOST_CPU_HW="$(awk -F': *' '/^Hardware[ \t]*:/{print $2; exit}' /proc/cpuinfo 2>/dev/null | tr ' ' '_')"
+    [ -z "$HOST_CPU_HW" ] && HOST_CPU_HW="${HOST_PLATFORM:-$HOST_HARDWARE}"
+}
+
+assign_host_stock_vars() {
+    detect_host_device
+    PRESET="stock"
+    MODEL="$HOST_MODEL"; BRAND="$HOST_BRAND"; MANUF="$HOST_MANUF"
+    DEVICE="$HOST_DEVICE"; PRODUCT="$HOST_PRODUCT"
+    BOARD="$HOST_BOARD"; PLATFORM="$HOST_PLATFORM"; HARDWARE="$HOST_HARDWARE"
+    CPU_HW="$HOST_CPU_HW"; RAM_MB="0"; FP="$HOST_FP"
+}
+
 write_preset() {
     CONF="$1"
     PRESET="$2"
@@ -281,10 +328,7 @@ write_preset() {
                 DB_PROD="$(printf '%s' "$ROW" | cut -d'|' -f5)"
                 DB_FP="$(printf '%s' "$ROW" | cut -d'|' -f6)"
                 if [ "$DB_BRAND" = "Stock" ]; then
-                    PRESET="stock"
-                    MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
-                    BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
-                    FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+                    assign_host_stock_vars
                 else
                     MODEL="$DB_MODEL"; MANUF="$DB_BRAND"
                     FP="$DB_FP"; RAM_MB="0"
@@ -306,17 +350,11 @@ write_preset() {
                     esac
                 fi
             else
-                PRESET="stock"
-                MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
-                BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
-                FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+                assign_host_stock_vars
             fi
             ;;
         stock|*)
-            PRESET="stock"
-            MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
-            BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
-            FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+            assign_host_stock_vars
             ;;
     esac
 
@@ -404,7 +442,8 @@ publish_profile() {
         PRESET_VAL="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
         if [ -w "$KERNEL_MAP" ]; then
             if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ] && [ -n "$SOC_HEX" ]; then
-                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "${HW_VAL:-Qualcomm_Technologies,_Inc_SDM660}" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
+                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
             else
                 printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
             fi
@@ -620,9 +659,16 @@ cmd_status() {
     PKG="$1"
     PDIR="$STORE/$PKG"
     if [ ! -f "$PDIR/meta.conf" ]; then
+        detect_host_device
         echo "ACTIVE=default"
         echo "PROFILES=default"
         echo "PROTECTED=0"
+        echo "PRESET=stock"
+        echo "MODEL=$HOST_MODEL"
+        echo "BRAND=$HOST_BRAND"
+        echo "MANUFACTURER=$HOST_MANUF"
+        echo "DEVICE=$HOST_DEVICE"
+        echo "CPU_HW=$HOST_CPU_HW"
         return 0
     fi
     cat "$PDIR/meta.conf"
@@ -632,6 +678,7 @@ cmd_status() {
 }
 
 cmd_list_summary() {
+    detect_host_device
     for d in "$STORE"/*; do
         [ -d "$d" ] || continue
         [ -f "$d/meta.conf" ] || continue
@@ -639,7 +686,7 @@ cmd_list_summary() {
         ACT="$(sed -n 's/^ACTIVE=//p' "$d/meta.conf" | head -n 1)"
         PROFS="$(sed -n 's/^PROFILES=//p' "$d/meta.conf" | head -n 1)"
         CNT="$(echo "$PROFS" | tr ',' '\n' | grep -c '.')"
-        MODEL="Redmi Note 7"
+        MODEL="$HOST_MODEL"
         PRESET="stock"
         if [ -f "$d/$ACT/profile.conf" ]; then
             M="$(sed -n 's/^MODEL=//p' "$d/$ACT/profile.conf" | head -n 1)"
@@ -822,6 +869,9 @@ cmd_backup_tar() {
     local BK_MLABEL_JSON="$(printf '%s' "$BK_MARK_LABEL" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
     local BK_MCOLOR_JSON="$(printf '%s' "$BK_MARK_COLOR" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
 
+    local BK_ROM="$(getprop ro.build.display.id 2>/dev/null)"
+    [ -z "$BK_ROM" ] && BK_ROM="Android"
+    local BK_HOST_REL="$(getprop ro.build.version.release 2>/dev/null)"
     cat > "$OUT_JSON" << EOF
 {
   "packageName": "$PKG",
@@ -840,15 +890,15 @@ cmd_backup_tar() {
   "FINGERPRINT": "$BK_FP",
   "BRAND": "$BK_BRAND",
   "MODEL": "$BK_MODEL",
-  "RELEASE": "${BK_REL:-11}",
-  "SDK": "${BK_SDK:-30}",
+  "RELEASE": "${BK_REL:-${BK_HOST_REL:-10}}",
+  "SDK": "${BK_SDK:-29}",
   "BUILDID": "${BK_ID:-unknown}",
   "INCREMENTAL": "${BK_INC:-unknown}",
   "ANDROIDID": "$BK_SSAID",
   "SOC_SERIAL": "$BK_SOC",
-  "ROM": "CEOS 11.3",
+  "ROM": "$BK_ROM",
   "KERNEL": "$BK_KERNEL",
-  "ROOT": "BakaSU",
+  "ROOT": "None",
   "MODULES": "None",
   "OPERATOR": "",
   "WIFI": ""

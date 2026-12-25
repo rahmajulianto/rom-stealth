@@ -118,6 +118,8 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     _write(
         kdir / "kernel/sys.c",
         "#include <linux/syscalls.h>\n"
+        "SYSCALL_DEFINE2(getpriority, int, which, int, who)\n{\n"
+        "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
         "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n",
     )
@@ -150,7 +152,11 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "  // Read only properties don't need to copy the value to a temporary buffer, since it can never\n"
         "  // change.\n"
         "  if (is_read_only(pi->name)) { return; }\n}\n"
-        "int SystemProperties::Get(const char* name, char* value) {\n  const prop_info* pi = Find(name);\n  return 0;\n}\n",
+        "int SystemProperties::Get(const char* name, char* value) {\n  const prop_info* pi = Find(name);\n  return 0;\n}\n"
+        "int SystemProperties::Foreach(void (*propfn)(const prop_info* pi, void* cookie), void* cookie) {\n"
+        "  if (!initialized_) {\n    return -1;\n  }\n\n"
+        "  contexts_->ForEach(propfn, cookie);\n\n"
+        "  return 0;\n}\n",
     )
     _write(
         root / "system/core/init/property_service.cpp",
@@ -215,7 +221,11 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     )
     _write(
         fwb / "services/core/java/com/android/server/pm/PackageManagerService.java",
-        "        // if the target and caller are the same application, don't filter\n        if (isCallerSameApp(ps.name, callingUid)) {\n            return false;\n        }\n",
+        "        // if the target and caller are the same application, don't filter\n        if (isCallerSameApp(ps.name, callingUid)) {\n            return false;\n        }\n"
+        "        for (int i = resolveInfos.size() - 1; i >= 0; i--) {\n"
+        "            final ResolveInfo info = resolveInfos.get(i);\n"
+        "            // remove locally resolved instant app web results when disabled\n"
+        "        }\n",
     )
     sdir = root / "packages/apps/Settings"
     _write(
@@ -311,6 +321,8 @@ def _create_synthetic_a13_k510_tree(root: Path) -> Path:
     _write(
         kdir / "kernel/sys.c",
         "#include <linux/syscalls.h>\n"
+        "SYSCALL_DEFINE2(getpriority, int, which, int, who)\n{\n"
+        "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
         "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n",
     )
@@ -482,6 +494,32 @@ class RomStealthTests(unittest.TestCase):
         for rel in ("native/sys_cfg_ctl", "native/sys_cfg_sync", "native/init.sys_cfg.rc"):
             raw = (REPO_ROOT / rel).read_bytes()
             self.assertNotIn(b"\r\n", raw, f"{rel} contains Windows CRLF line endings")
+
+    def test_unified_no_hardcoded_device_identities(self) -> None:
+        forbidden = ("mi 6x", "mi6x", "wayne", "redmi note 7", "lavender", "ceos 11")
+        scan_globs = [
+            "app/StealthProfiles/src/**/*.java",
+            "native/sys_cfg_ctl",
+            "native/sys_cfg_sync",
+            "native/libstealth_prop.c",
+            "userspace/framework/*.java",
+            "userspace/bionic/*.py",
+            "userspace/init/*.py",
+            "userspace/services/*.py",
+            "userspace/servicemanager/*.py",
+            "userspace/settings_ui/src/**/*.java",
+            "userspace/settings_ui/res/**/*.xml",
+        ]
+        for pattern in scan_globs:
+            for p in REPO_ROOT.glob(pattern):
+                if not p.is_file():
+                    continue
+                low = p.read_text(encoding="utf-8", errors="ignore").lower()
+                for token in forbidden:
+                    self.assertNotIn(token, low, f"Hardcoded device/ROM token '{token}' found in {p.relative_to(REPO_ROOT)}")
+
+        db_first_line = (REPO_ROOT / "native/stealth_devices.db").read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(db_first_line, "Stock|Stock (Device Default)|AUTO|AUTO|AUTO|stock")
 
 
 if __name__ == "__main__":

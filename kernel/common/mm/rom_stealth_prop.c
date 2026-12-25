@@ -355,6 +355,8 @@ struct file *rom_stealth_maybe_wrap_prop_file(struct file *orig)
 		return orig;
 	}
 
+	file_inode(nf)->i_uid = GLOBAL_ROOT_UID;
+	file_inode(nf)->i_gid = GLOBAL_ROOT_GID;
 	file_inode(nf)->i_mode = S_IFREG | 0444;
 	nf->f_pos = 0;
 	nf->f_mode = (nf->f_mode & ~FMODE_WRITE) | FMODE_READ | FMODE_LSEEK | FMODE_PREAD;

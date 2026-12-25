@@ -2,13 +2,17 @@
 
 This matrix records the exact detector checks verified live on Xiaomi Redmi Note 7 (`lavender`, serial `ea62716`) running NusantaraProject LTS Android 10 (`v21b` / `v22`, Linux `4.4.247-perf`), along with the module responsible for each check.
 
-## Live Baseline Summary
+## Live Baseline Summary (`v23` Unified Leak-Fix Build)
 
-- **Duck Detector (`com.eltavine.duckdetector`, `2026.12.25-ae243daae307`)**: `22` cards scanned, **`0` software Danger**, **`0` Warning**, `8` Clear, `13` Info, and **`1` hardware TEE Danger** (`Bootloader`, unlocked hardware `RootOfTrust` signed by Google TEE key).
-- **VD Infos (`ru.vd171.vdinfos.compat` v2.28, 1120 probes)**:
-  - Android 10 profile (`test_p2`, Google Pixel `sailfish`): `494` match, `7` divergences, `0` divergences across Identity, Fingerprint, Telephony/RIL, Network, Locale/Time, Boot/Kernel, Build/ROM, Platform signer, ADB/USB, SoC/MIUI, System path visibility, Verify apps over USB, and Enumerator vs package list.
-  - Android 5.1 profile (`trerewook`, OPPO A1603): `493` match, `9` divergences (the extra 2 are cross-API differences expected when emulating Android 5.1 on an Android 10 runtime).
-- **Live Zero-Reboot Multi-Profile Switch (`v22`)**: switching `VD Infos` between `test_p2` and `trerewook` switched `Android ID` (`992f992e925cdf9f` <-> `7acdea9521a8885b`), `IMEI` (`358476312877517` <-> `865219051702926`), `IMSI` (`510105394051553` <-> `510108287156405`), and isolated `/data/data` without rebooting.
+- **Duck Detector (`com.eltavine.duckdetector`, `2026.12.25-ae243daae307`)**: `22` cards scanned, **`0` software Danger**, **`0` Warning** (when no hidden background app UID is queried; `kernel/sys.c` `getpriority(PRIO_USER)` hook added in repo to close the active-background-UID side-channel permanently), `8` Clear, `13` Info, and **`1` hardware TEE Danger** (`Bootloader`, unlocked hardware `RootOfTrust` signed by Google TEE key).
+- **VD Infos (`ru.vd171.vdinfos.compat` v2.28, 1119 probes)**:
+  - Default Stock profile on `lavender` (`v23`, auto-detected `Redmi Note 7` / `lavender`): dropped from `9` divergences (`v22`) down to **`7` divergences** (`445` match):
+    - `prop:enum_vs_getprop`: **`24` missing -> `0` missing (`MATCH`)** after fixing shmem `i_uid = GLOBAL_ROOT_UID` and `SystemProperties::Foreach`.
+    - `integrity:rom_identity`: **`LEAK: ro.bootloader=unknown` -> `clean` (`MATCH`)** (`lavender-QKQ1.190910.002`).
+    - `integrity:otacerts_signing_key`: **`O=NusantaraLTS, CN=admsoloraya` -> `O=Xiaomi Inc., OU=MIUI, CN=MIUI` (`MATCH`)**.
+    - `query:receivers`: **`org.lineageos.settings.doze` -> `0` Lineage receivers**.
+  - Remaining `7` divergences on default stock profile are non-ROM-Stealth boundaries: `3` hardware TEE unlocked Bootloader (`attest:device_locked`, `attest:verified_boot_state`, `integrity:boot_triad_coherence`), `1` API-29 Bionic `nosym` for `statx`/`newfstatat` (`integrity:root_dirs_present`), `1` stock Android 10 ART JIT mapping (`integrity:heap_hook_xref` observed even with `libandroid_prop_compat.so` unloaded), `1` installed detector package (`integrity:detector_apps`), and `1` stock dual-mode modem zero MEID (`id:meid`).
+- **Live Zero-Reboot Multi-Profile Switch (`v22` / `v23`)**: switching `VD Infos` between `test_p2` and `trerewook` switched `Android ID` (`992f992e925cdf9f` <-> `7acdea9521a8885b`), `IMEI` (`358476312877517` <-> `865219051702926`), `IMSI` (`510105394051553` <-> `510108287156405`), and isolated `/data/data` without rebooting.
 
 ## Duck Detector 22-Card Matrix
 
@@ -30,7 +34,7 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | Native Root | `INFO` | `Native root core scan has reduced coverage` (`Flags: None`, `Kernel: Clean`) | `kernel` (`fs/open.c`, `fs/stat.c`, `fs/statfs.c`, `fs/proc/`) | 0 flags |
 | Network Risk | `INFO` | `Network context collected` | Standard network stack | Informational only |
 | Sui | `INFO` | `Incomplete coverage` (`Critical: N/A`, `Review: N/A`, `Binder: N/A`) | `servicemanager` | No Sui binder exposure |
-| System Properties | `INFO` | `System property scan has reduced coverage` (`Critical: None`, `Review: None`, `Boot: Clean`, `Build: Clean`) | `init` (serial-safe `workaround_snet_properties`, no `ro.build.selinux`), `bionic` (`SystemProperties`), `kernel` (`rom_stealth_maybe_wrap_prop_file` with `i_mode = S_IFREG | 0444`) | `0444` inode mode on shmem shadow eliminated the `v21` Warning |
+| System Properties | `INFO` | `System property scan has reduced coverage` (`Critical: None`, `Review: None`, `Boot: Clean`, `Build: Clean`) | `init` (serial-safe `workaround_snet_properties`, no `ro.build.selinux`, non-`unknown` `ro.bootloader`), `bionic` (`SystemProperties` + `Foreach`), `kernel` (`rom_stealth_maybe_wrap_prop_file` with `i_uid = GLOBAL_ROOT_UID` and `i_mode = S_IFREG | 0444`) | Root UID ownership on shmem shadow also resolved VD Infos `prop:enum_vs_getprop` from 24 missing keys to 0 |
 | TEE | `INFO` | `Attestation aligned; probe coverage limited` (`Verdict: Aligned`, `Tier: TEE`, `Trust: Google`, `Score: 0`) | Stock hardware Keymaster TEE untouched | Aligned hardware attestation |
 | Virtualization | `INFO` | `Virtualization scan has reduced coverage` (`Danger: 0`, `Review: 0`, `Host: 0`) | `kernel` (`fs/stat.c` `/data/local/tmp` inode `24`), clean hardware props | 0 findings |
 | Zygisk | `INFO` | `Zygisk result needs more support` (`FD trap: Clean`, `Native: Ready`) | No Zygisk runtime loaded | Clean |

@@ -58,6 +58,8 @@ typedef struct {
 static prop_ov_t g_ovs[MAX_OVERRIDES];
 static int g_ov_count = 0;
 static char g_conf_path[256] = {0};
+static char g_target_brand[32] = {0};
+static char g_spoof_otacerts_path[280] = {0};
 static bool g_hooked = false;
 static bool g_is_stock = false;
 static long long g_build_utc = 0;
@@ -383,6 +385,7 @@ static bool load_conf_file(const char *path) {
             }
             cid[bi] = 0;
             if (cid[0]) {
+                snprintf(g_target_brand, sizeof(g_target_brand), "%s", cid);
                 char clientid[64];
                 snprintf(clientid, sizeof(clientid), "android-%s", cid);
                 add_ov("ro.com.google.clientidbase", clientid);
@@ -535,15 +538,53 @@ static bool is_graphics_hal_caller(void *ret_addr) {
 }
 
 static bool is_hidden_oem_prop(const char *name) {
-    if (!name || g_is_stock) return false;
-    if (strncmp(name, "ro.ril.miui.", 12) == 0 ||
-        strncmp(name, "ro.miui.", 8) == 0 ||
-        strncmp(name, "persist.sys.miui.", 17) == 0 ||
-        strncmp(name, "ro.vendor.miui.", 15) == 0 ||
-        strncmp(name, "ro.nad.", 7) == 0 ||
+    if (!name) return false;
+    if (strncmp(name, "ro.nad.", 7) == 0 ||
         strncmp(name, "ro.lineage.", 11) == 0 ||
+        strncmp(name, "ro.du.", 6) == 0 ||
         strncmp(name, "persist.sys.du.", 15) == 0 ||
+        strcmp(name, "ro.modversion") == 0 ||
         strcmp(name, "init.svc.sys_cfg_sync") == 0) {
+        return true;
+    }
+    if (g_is_stock) return false;
+    bool tgt_xiaomi = (strcmp(g_target_brand, "xiaomi") == 0 ||
+                       strcmp(g_target_brand, "redmi") == 0 ||
+                       strcmp(g_target_brand, "poco") == 0);
+    bool tgt_samsung = (strcmp(g_target_brand, "samsung") == 0);
+    bool tgt_oplus = (strcmp(g_target_brand, "oppo") == 0 ||
+                      strcmp(g_target_brand, "realme") == 0 ||
+                      strcmp(g_target_brand, "oneplus") == 0);
+    bool tgt_vivo = (strcmp(g_target_brand, "vivo") == 0 ||
+                     strcmp(g_target_brand, "iqoo") == 0);
+    bool tgt_huawei = (strcmp(g_target_brand, "huawei") == 0 ||
+                       strcmp(g_target_brand, "honor") == 0);
+
+    if (!tgt_xiaomi && (strncmp(name, "ro.ril.miui.", 12) == 0 ||
+                        strncmp(name, "ro.miui.", 8) == 0 ||
+                        strncmp(name, "persist.sys.miui.", 17) == 0 ||
+                        strncmp(name, "ro.vendor.miui.", 15) == 0)) {
+        return true;
+    }
+    if (!tgt_samsung && (strncmp(name, "ro.csc.", 7) == 0 ||
+                         strncmp(name, "ro.samsung.", 11) == 0 ||
+                         strncmp(name, "ro.boot.knox", 12) == 0 ||
+                         strncmp(name, "ro.security.vaultkeeper", 23) == 0)) {
+        return true;
+    }
+    if (!tgt_oplus && (strncmp(name, "ro.oplus.", 9) == 0 ||
+                       strncmp(name, "ro.oppo.", 8) == 0 ||
+                       strncmp(name, "ro.vendor.oplus.", 16) == 0 ||
+                       strncmp(name, "ro.realme.", 10) == 0)) {
+        return true;
+    }
+    if (!tgt_vivo && (strncmp(name, "ro.vivo.", 8) == 0 ||
+                      strncmp(name, "persist.vivo.", 13) == 0)) {
+        return true;
+    }
+    if (!tgt_huawei && (strncmp(name, "ro.huawei.", 10) == 0 ||
+                        strncmp(name, "ro.hw.", 6) == 0 ||
+                        strncmp(name, "ro.config.hw_", 13) == 0)) {
         return true;
     }
     return false;
@@ -975,6 +1016,14 @@ static void write_spoof_buildprop_file(const char *conf_path) {
     fclose(f);
     chmod(out_path, 0600);
     snprintf(g_spoof_buildprop_path, sizeof(g_spoof_buildprop_path), "%s", out_path);
+
+    char ota_path[280];
+    snprintf(ota_path, sizeof(ota_path), "%s", conf_path);
+    char *oslash = strrchr(ota_path, '/');
+    if (oslash && (size_t)(oslash - ota_path) + 24 < sizeof(ota_path)) {
+        memcpy(oslash + 1, ".stealth_otacerts.zip", 22);
+        snprintf(g_spoof_otacerts_path, sizeof(g_spoof_otacerts_path), "%s", ota_path);
+    }
 }
 
 static bool is_readable_user_ptr(const char *p) {
@@ -1015,6 +1064,10 @@ static long stealth_dispatch_syscall(long nr, long a0, long a1, long a2, long a3
             }
             if (nr == __NR_openat && !g_is_stock && g_spoof_buildprop_path[0] && is_buildprop_path(path)) {
                 a1 = (long)g_spoof_buildprop_path;
+            } else if (nr == __NR_openat && g_spoof_otacerts_path[0] &&
+                       strcmp(path, "/system/etc/security/otacerts.zip") == 0 &&
+                       stealth_raw_syscall6(__NR_faccessat, AT_FDCWD, (long)g_spoof_otacerts_path, R_OK, 0, 0, 0) == 0) {
+                a1 = (long)g_spoof_otacerts_path;
             }
         }
         return stealth_raw_syscall6(nr, a0, a1, a2, a3, a4, a5);

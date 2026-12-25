@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="assets/banner.jpg" alt="ROM Stealth - Unified Kernel and Userspace Privacy Framework for AOSP" width="100%" />
+</p>
+
 # ROM Stealth
 
-Modular, version-adaptive privacy and per-app multi-profile framework for AOSP and custom Android ROM builds.
+Unified, device-agnostic, version-adaptive privacy and per-app multi-profile framework for AOSP and custom Android ROM builds.
 
-This repository extracts the full `v22` stack verified on NusantaraProject LTS Android 10 (`lavender`, Linux `4.4.247-perf`) into reusable kernel, userspace, native, Settings UI, and verification modules. Instead of re-applying ad-hoc fixes on every new ROM port, `stealthctl.py` probes the target source tree, applies matching anchor variants for the detected kernel and Android version, reports exact hooks that need manual porting (`NEEDS_PORT`) with reference diffs, audits the tree, and verifies live devices over ADB.
+ROM Stealth auto-detects the host device identity at runtime (`Build.MODEL`, `Build.DEVICE`, `Build.MANUFACTURER`, `ro.board.platform`, `/proc/cpuinfo`) and adapts to the target AOSP tree (`Android 10` to `14+`) and Linux kernel (`4.4` to `6.1+`) with zero device-specific hardcoding. Instead of re-debugging patches on every ROM port, `stealthctl.py` probes the source tree, applies matching anchor variants, flags exact hooks requiring manual porting (`NEEDS_PORT`) with reference diffs, audits all markers, generates OEM-coherent OTA certificates, and verifies live devices over ADB.
 
 ## Architecture
 
@@ -47,7 +51,7 @@ This repository extracts the full `v22` stack verified on NusantaraProject LTS A
 | `userspace/settings_ui/` | Material You Olive-Sage (Light and Dark) `RomStealthFragment` and bottom-sheet app picker |
 | `userspace/patches/reference-aosp10/` | 16 reference unified diffs captured from verified AOSP 10 `v22` |
 | `native/` | `libandroid_prop_compat` (`libstealth_prop.c`), `sys_cfg_ctl`, `sys_cfg_sync`, `init.sys_cfg.rc`, `stealth_devices.db` |
-| `app/StealthProfiles/` | Source, `Android.mk`, API-29 `AndroidManifest.xml`, and platform-ready prebuilt APK |
+| `app/StealthProfiles/` | Source-built platform priv-app (`BUILD_PACKAGE`, dynamic host-device auto-detect, Backup/Restore `.tar.gz`) |
 | `tests/` | Unit tests for report parsing, synthetic multi-kernel/multi-Android patching, and idempotency |
 
 ## Quickstart
@@ -98,7 +102,7 @@ Typical incremental rebuild targets on AOSP 10:
 ```bash
 source build/envsetup.sh && lunch <target>
 mka bootimage framework services SettingsProvider Settings StealthProfiles \
-    libandroid_prop_compat sys_cfg_ctl sys_cfg_sync servicemanager init \
+    libandroid_prop_compat sys_cfg_ctl sys_cfg_sync servicemanager init_second_stage \
     com.android.runtime.release
 ```
 
@@ -112,26 +116,37 @@ python3 stealthctl.py audit /path/to/aosp --kernel-dir kernel/xiaomi/sdm660
 
 Returns exit code `0` when all expected markers and files are present and no `ro.build.selinux=1` leak exists in `vendor/`.
 
-### 5. Verify a live device and parse reports
+### 5. Generate a clean OEM release `otacerts.zip` (optional)
+
+Custom ROM build keys often embed maintainer or ROM names inside `/system/etc/security/otacerts.zip`. Generate an OEM-coherent release certificate archive matching the target hardware brand:
+
+```bash
+python3 stealthctl.py gen-otacerts out/otacerts.zip --oem xiaomi
+```
+
+Supported OEM keys come from `config/oem_signers.json` (`xiaomi`, `samsung`, `oppo`, `realme`, `oneplus`, `vivo`, `huawei`, `sony`, `motorola`, `asus`, `google`).
+
+### 6. Verify a live device and parse reports
 
 ```bash
 python3 stealthctl.py verify-device --serial <adb_serial>
 python3 stealthctl.py parse-duck /path/to/duck_detector_report.txt
 ```
 
-`parse-duck` separates software findings from hardware-locked TEE Bootloader attestation so regressions in ROM/kernel patches surface immediately with exit code `1`.
+`parse-duck` separates software findings from hardware-locked TEE Bootloader attestation so regressions in ROM or kernel patches surface immediately with exit code `1`.
 
 ## Design Invariants
 
-These constraints were learned directly from live failures during `v18` through `v22` builds and are enforced by this repo:
+These constraints were learned directly from live failures across `v18` through `v23` builds and are enforced by unit tests in this repo:
 
-1. Keep Bionic thin wrappers untouched: `libandroid_prop_compat` (`native/libstealth_prop.c`) decodes the 4-instruction ARM64 wrapper inside `__system_property_*`. All native property filtering lives in `bionic/libc/system_properties/system_properties.cpp` (`SystemProperties::{Find,Read,ReadCallback,Get}`), never in `system_property_api.cpp`.
-2. Keep raw `prop_area` mmap and libc consistent: `rom_stealth_maybe_wrap_prop_file()` in `mm/rom_stealth_prop.c` clones `/dev/__properties__/u:object_r:system_prop:s0` into a read-only `S_PRIVATE` shmem file (`i_mode = S_IFREG | 0444`), patching USB/ADB strings in place so direct `mmap` reads match libc without SELinux AVC denials.
-3. Preserve stock `prop_info` serials in `init`: `workaround_snet_properties()` checks `GetProperty(k, "") != val` before calling `property_set()` and never writes `ro.build.selinux`.
-4. Decouple kernel hooks from root solutions: kernel patches do not wrap ROM Stealth hooks in `#ifdef CONFIG_KSU`, so behavior is identical on non-rooted, BakaSU, KernelSU, and APatch builds.
-5. Keep `StealthProfiles.apk` `minSdkVersion <= targetSdk` of the ROM: Android 10 PackageManager silently drops privileged APKs compiled with `minSdkVersion=30`; the prebuilt in `app/StealthProfiles/prebuilt/StealthProfiles_v27_api29.apk` targets API 29.
-6. Keep launcher-visible apps out of `DEFAULT_HIDDEN_PACKAGES`: hiding default camera or user-visible apps causes `PackageManager` and launcher/role enumerator mismatches.
-7. Sync per-profile SSAID in RAM as well as XML: `sys_cfg_ctl` publishes `rom_stealth_ssaid_<pkg>` while `SettingsProvider.getSsaidSettingLocked()` updates `SETTINGS_TYPE_SSAID` live, making profile switches immediate without reboot.
+1. Zero hardcoded device identity: `sys_cfg_ctl` (`detect_host_device`), `StealthProfiles` (`Build.MODEL` / `Build.DEVICE` / `Build.BOARD`), `StealthProfileHook.java`, and `stealth_devices.db` line 1 (`AUTO`) read the real host hardware dynamically so stock profiles always match the device running the ROM.
+2. Keep Bionic thin wrappers untouched: `libandroid_prop_compat` (`native/libstealth_prop.c`) decodes the 4-instruction ARM64 wrapper inside `__system_property_*`. All native property filtering lives in `bionic/libc/system_properties/system_properties.cpp` (`SystemProperties::{Find,Read,ReadCallback,Get,Foreach}`), never in `system_property_api.cpp`.
+3. Keep raw `prop_area` mmap, `fstat` ownership, and libc consistent: `rom_stealth_maybe_wrap_prop_file()` in `mm/rom_stealth_prop.c` clones `/dev/__properties__/u:object_r:system_prop:s0` into a read-only `S_PRIVATE` shmem file owned by `GLOBAL_ROOT_UID`/`GLOBAL_ROOT_GID` with `i_mode = S_IFREG | 0444`. Setting root ownership is required because Bionic `prop_area::map_fd_ro()` rejects files where `st_uid != 0`.
+4. Preserve stock `prop_info` serials and valid `ro.bootloader` in `init`: `workaround_snet_properties()` checks `GetProperty(k, "") != val` before calling `property_set()`, never writes `ro.build.selinux`, and derives a clean `<device>-<build.id>` value only when `ro.bootloader` is empty or `unknown`.
+5. Filter hidden packages in both `filterAppAccessLPr` and `applyPostResolutionFilter`: filtering `PackageManagerService` intent resolution prevents hidden packages from leaking through `queryBroadcastReceivers`, `queryIntentActivities`, or `queryIntentServices`.
+6. Decouple kernel hooks from root solutions: kernel patches do not wrap ROM Stealth hooks in `#ifdef CONFIG_KSU`, so behavior is identical on non-rooted, BakaSU, KernelSU, and APatch builds.
+7. Build `StealthProfiles` from source (`BUILD_PACKAGE`): compiling directly against the target ROM tree avoids API-level mismatches (such as `minSdkVersion=30` on Android 10) and eliminates stale device strings from prebuilt APKs.
+8. Sync per-profile SSAID in RAM as well as XML: `sys_cfg_ctl` publishes `rom_stealth_ssaid_<pkg>` while `SettingsProvider.getSsaidSettingLocked()` updates `SETTINGS_TYPE_SSAID` live, making profile switches immediate without reboot.
 
 ## Running Tests
 

@@ -30,7 +30,9 @@ public final class StealthProfileHook {
     private static volatile String sSsaid = null;
     private static volatile String sSerial = null;
     private static volatile String sActivePkg = null;
+    private static volatile String sTargetBrandLow = "";
     private static volatile String sSpoofBuildPropPath = null;
+    private static volatile String sOemOtaCertsPath = null;
     private static volatile String sImei0 = null;
     private static volatile String sImei1 = null;
     private static volatile String sSimSerial = null;
@@ -92,6 +94,9 @@ public final class StealthProfileHook {
                 return sSpoofBuildPropPath;
             }
         }
+        if (sOemOtaCertsPath != null && path.equals("/system/etc/security/otacerts.zip")) {
+            return sOemOtaCertsPath;
+        }
         return null;
     }
 
@@ -126,8 +131,7 @@ public final class StealthProfileHook {
                 key.startsWith("persist.sys.du.") || "init.svc.sys_cfg_sync".equals(key)) {
             return "";
         }
-        if (!sStock && (key.startsWith("ro.ril.miui.") || key.startsWith("ro.miui.") ||
-                key.startsWith("persist.sys.miui.") || key.startsWith("ro.vendor.miui."))) {
+        if (!sStock && isHiddenCrossOemProp(key, sTargetBrandLow)) {
             return "";
         }
         if ("sys.usb.ffs.ready".equals(key)) {
@@ -210,11 +214,43 @@ public final class StealthProfileHook {
         return derTlv(0x17, yyMMddHHmmssZ.getBytes(StandardCharsets.US_ASCII));
     }
 
+    private static boolean isHiddenCrossOemProp(String key, String targetBrandLow) {
+        if (key == null) return false;
+        boolean tgtXiaomi = "xiaomi".equals(targetBrandLow) || "redmi".equals(targetBrandLow) || "poco".equals(targetBrandLow);
+        boolean tgtSamsung = "samsung".equals(targetBrandLow);
+        boolean tgtOplus = "oppo".equals(targetBrandLow) || "realme".equals(targetBrandLow) || "oneplus".equals(targetBrandLow);
+        boolean tgtVivo = "vivo".equals(targetBrandLow) || "iqoo".equals(targetBrandLow);
+        boolean tgtHuawei = "huawei".equals(targetBrandLow) || "honor".equals(targetBrandLow);
+
+        if (!tgtXiaomi && (key.startsWith("ro.ril.miui.") || key.startsWith("ro.miui.") ||
+                key.startsWith("persist.sys.miui.") || key.startsWith("ro.vendor.miui."))) {
+            return true;
+        }
+        if (!tgtSamsung && (key.startsWith("ro.csc.") || key.startsWith("ro.samsung.") ||
+                key.startsWith("ro.boot.knox") || key.startsWith("ro.security.vaultkeeper"))) {
+            return true;
+        }
+        if (!tgtOplus && (key.startsWith("ro.oplus.") || key.startsWith("ro.oppo.") ||
+                key.startsWith("ro.vendor.oplus.") || key.startsWith("ro.realme."))) {
+            return true;
+        }
+        if (!tgtVivo && (key.startsWith("ro.vivo.") || key.startsWith("persist.vivo."))) {
+            return true;
+        }
+        if (!tgtHuawei && (key.startsWith("ro.huawei.") || key.startsWith("ro.hw.") ||
+                key.startsWith("ro.config.hw_"))) {
+            return true;
+        }
+        return false;
+    }
+
     private static Signature buildOemPlatformSignature(String manufacturer) {
         String m = (manufacturer == null) ? "" : manufacturer.trim();
         String ml = m.toLowerCase(java.util.Locale.US);
         String c = "US", st = "California", l = "Mountain View", o = "Google LLC", ou = "Android", cn = "Android";
-        if (ml.isEmpty() || ml.contains("xiaomi") || ml.contains("redmi") || ml.contains("poco")) {
+        if (ml.isEmpty()) {
+            // Keep neutral Android/Google release DN when manufacturer is unavailable
+        } else if (ml.contains("xiaomi") || ml.contains("redmi") || ml.contains("poco")) {
             c = "CN"; st = "Beijing"; l = "Beijing"; o = "Xiaomi Inc."; ou = "MIUI"; cn = "MIUI";
         } else if (ml.contains("oppo")) {
             c = "CN"; st = "Guangdong"; l = "Shenzhen"; o = "OPPO"; ou = "ColorOS"; cn = "OPPO";
@@ -286,7 +322,7 @@ public final class StealthProfileHook {
 
     private static Signature getCoherentPlatformSignature() {
         String oem = !TextUtils.isEmpty(Build.MANUFACTURER) ? Build.MANUFACTURER : Build.BRAND;
-        if (TextUtils.isEmpty(oem)) oem = "Xiaomi";
+        if (TextUtils.isEmpty(oem)) oem = "Google";
         Signature cached = sCachedPlatformSig;
         if (cached != null && oem.equals(sCachedSignerOem)) {
             return cached;
@@ -299,14 +335,34 @@ public final class StealthProfileHook {
         return built;
     }
 
+    private static void writeOemOtaCertsZip(String confPath) {
+        try {
+            int sl = confPath.lastIndexOf('/');
+            if (sl <= 0) return;
+            Signature sig = getCoherentPlatformSignature();
+            if (sig == null) return;
+            byte[] der = sig.toByteArray();
+            if (der == null || der.length == 0) return;
+            String b64 = android.util.Base64.encodeToString(der, android.util.Base64.DEFAULT);
+            String pem = "-----BEGIN CERTIFICATE-----\n" + b64 + "-----END CERTIFICATE-----\n";
+            String outPath = confPath.substring(0, sl + 1) + ".stealth_otacerts.zip";
+            try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new FileOutputStream(outPath))) {
+                java.util.zip.ZipEntry ze = new java.util.zip.ZipEntry("releasekey.x509.pem");
+                zos.putNextEntry(ze);
+                zos.write(pem.getBytes(StandardCharsets.US_ASCII));
+                zos.closeEntry();
+            }
+            sOemOtaCertsPath = outPath;
+        } catch (Throwable ignored) {}
+    }
+
     public static void filterPackageInfo(String pkg, PackageInfo pi) {
         if (pi == null || pkg == null ||
                 Process.myUid() < Process.FIRST_APPLICATION_UID) {
             return;
         }
         // Always present an OEM-coherent X.509 signer on the "android" platform package
-        // so user apps see Xiaomi Inc. on stock ROM and the claimed OEM in Stealth Mode
-        // instead of the custom ROM build-key DN.
+        // matching the host device OEM on stock profiles and the claimed OEM on spoofed profiles.
         if ("android".equals(pkg) && (pi.signatures != null || pi.signingInfo != null)) {
             Signature oemSig = getCoherentPlatformSignature();
             if (oemSig != null) {
@@ -495,15 +551,16 @@ public final class StealthProfileHook {
             sSsaid = map.get("SSAID");
         }
 
+        if (sStock) {
+            writeOemOtaCertsZip(confPath);
+            return;
+        }
+
         if (!"0".equals(map.get("DEEP_NATIVE"))) {
             try {
                 System.loadLibrary("android_prop_compat");
                 nativeApplyConfig(confPath);
             } catch (Throwable ignored) {}
-        }
-
-        if (sStock) {
-            return;
         }
 
         String brand = map.get("BRAND");
@@ -518,6 +575,7 @@ public final class StealthProfileHook {
         String serial = map.get("SERIAL");
 
         String bLow = (brand != null) ? brand.toLowerCase(java.util.Locale.US) : "";
+        sTargetBrandLow = bLow;
         String idSeed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (serial != null ? serial : packageName);
         String tac = computeTacForBrand(bLow);
         sImei0 = buildLuhnImei(tac, idSeed, 1);
@@ -720,5 +778,6 @@ public final class StealthProfileHook {
             setBuildField(Build.class, "TAGS", "release-keys");
         }
         writeFallbackSpoofBuildProp(confPath);
+        writeOemOtaCertsZip(confPath);
     }
 }

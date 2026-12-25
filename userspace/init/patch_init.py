@@ -22,7 +22,7 @@ def apply_init(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]
     if "workaround_snet_properties" not in txt:
         return [PatchResult("init", str(p), "SKIPPED", "ROM init does not contain workaround_snet_properties (stock init clean)", REF)]
 
-    return [apply_anchor_variants(
+    res = [apply_anchor_variants(
         p,
         "init.snet_serial_safe",
         "android::base::GetProperty(snet_prop_key[i], \"\") != snet_prop_value[i]",
@@ -91,12 +91,57 @@ static void workaround_snet_properties() {
 \t\t\tproperty_set(snet_prop_key[i], snet_prop_value[i]);
 \t\t}
 \t}
+
+\t// Unified bootloader guard: avoid ro.bootloader=unknown on devices omitting androidboot.bootloader
+\tstd::string cur_bl = android::base::GetProperty("ro.bootloader", "");
+\tif (cur_bl.empty() || cur_bl == "unknown") {
+\t\tstd::string dev = android::base::GetProperty("ro.product.device", "");
+\t\tstd::string bid = android::base::GetProperty("ro.build.id", "");
+\t\tstd::string derived = (!dev.empty() && !bid.empty()) ? (dev + "-" + bid) : "release-boot";
+\t\tproperty_set("ro.bootloader", derived.c_str());
+\t\tproperty_set("ro.boot.bootloader", derived.c_str());
+\t}
 }""",
             ),
         ],
         dry_run=dry_run,
         reference_patch=REF,
     )]
+    res.append(apply_anchor_variants(
+        p,
+        "init.bootloader_non_unknown",
+        'if (cur_bl.empty() || cur_bl == "unknown")',
+        [
+            (
+                "append-to-existing-serial-safe-snet",
+                """\tfor (int i = 0; snet_prop_key[i]; ++i) {
+\t\tif (android::base::GetProperty(snet_prop_key[i], "") != snet_prop_value[i]) {
+\t\t\tproperty_set(snet_prop_key[i], snet_prop_value[i]);
+\t\t}
+\t}
+}""",
+                """\tfor (int i = 0; snet_prop_key[i]; ++i) {
+\t\tif (android::base::GetProperty(snet_prop_key[i], "") != snet_prop_value[i]) {
+\t\t\tproperty_set(snet_prop_key[i], snet_prop_value[i]);
+\t\t}
+\t}
+
+\t// Unified bootloader guard: avoid ro.bootloader=unknown on devices omitting androidboot.bootloader
+\tstd::string cur_bl = android::base::GetProperty("ro.bootloader", "");
+\tif (cur_bl.empty() || cur_bl == "unknown") {
+\t\tstd::string dev = android::base::GetProperty("ro.product.device", "");
+\t\tstd::string bid = android::base::GetProperty("ro.build.id", "");
+\t\tstd::string derived = (!dev.empty() && !bid.empty()) ? (dev + "-" + bid) : "release-boot";
+\t\tproperty_set("ro.bootloader", derived.c_str());
+\t\tproperty_set("ro.boot.bootloader", derived.c_str());
+\t}
+}""",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=REF,
+    ))
+    return res
 
 
 def audit_init(env: AospEnvironment) -> List[PatchResult]:
@@ -105,7 +150,10 @@ def audit_init(env: AospEnvironment) -> List[PatchResult]:
     txt = env.init_prop_service_cpp.read_text(encoding="utf-8", errors="ignore")
     if "workaround_snet_properties" not in txt:
         return [PatchResult("init", str(env.init_prop_service_cpp), "OK", "Stock init without snet mutator")]
-    res = [audit_marker(env.init_prop_service_cpp, "init.snet_serial_safe", "GetProperty(snet_prop_key[i]")]
+    res = [
+        audit_marker(env.init_prop_service_cpp, "init.snet_serial_safe", "GetProperty(snet_prop_key[i]"),
+        audit_marker(env.init_prop_service_cpp, "init.bootloader_non_unknown", 'if (cur_bl.empty() || cur_bl == "unknown")'),
+    ]
     if '"ro.build.selinux"' in txt:
         res.append(PatchResult("init.no_ro_build_selinux", str(env.init_prop_service_cpp), "FAIL", "Still sets ro.build.selinux"))
     else:

@@ -173,6 +173,54 @@ inline const char* rom_stealth_spoof_prop(const char* name) {
         reference_patch=REF,
     ))
 
+    res.append(apply_anchor_variants(
+        p,
+        "bionic.Foreach",
+        "struct rom_stealth_foreach_ctx",
+        [
+            (
+                "aosp10..14-Foreach",
+                """int SystemProperties::Foreach(void (*propfn)(const prop_info* pi, void* cookie), void* cookie) {
+  if (!initialized_) {
+    return -1;
+  }
+
+  contexts_->ForEach(propfn, cookie);
+
+  return 0;
+}""",
+                """int SystemProperties::Foreach(void (*propfn)(const prop_info* pi, void* cookie), void* cookie) {
+  if (!initialized_) {
+    return -1;
+  }
+
+  if (rom_stealth_is_user_app() && propfn != nullptr) {
+    struct rom_stealth_foreach_ctx {
+      void (*fn)(const prop_info*, void*);
+      void* ck;
+    } ctx{propfn, cookie};
+    contexts_->ForEach(
+        [](const prop_info* pi, void* c) {
+          auto* sc = reinterpret_cast<rom_stealth_foreach_ctx*>(c);
+          if (pi != nullptr && rom_stealth_is_hidden_prop(pi->name)) {
+            return;
+          }
+          sc->fn(pi, sc->ck);
+        },
+        &ctx);
+    return 0;
+  }
+
+  contexts_->ForEach(propfn, cookie);
+
+  return 0;
+}""",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=REF,
+    ))
+
     return res
 
 
@@ -183,4 +231,5 @@ def audit_bionic(env: AospEnvironment) -> List[PatchResult]:
     return [
         audit_marker(p, "bionic.helpers", "rom_stealth_spoof_prop"),
         audit_marker(p, "bionic.ReadCallback", "if (pi != nullptr && callback != nullptr && rom_stealth_is_user_app())"),
+        audit_marker(p, "bionic.Foreach", "struct rom_stealth_foreach_ctx"),
     ]

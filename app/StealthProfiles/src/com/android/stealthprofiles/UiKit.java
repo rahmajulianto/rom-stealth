@@ -192,7 +192,7 @@ public final class UiKit {
         return tv;
     }
 
-    // Soft pastel pill badge matching CEOS 11.3 ROM Stealth "ACTIVE" badge
+    // Soft pastel pill badge matching ROM Stealth "ACTIVE" badge
     public TextView makeSoftBadge(String text, boolean active) {
         TextView tv = new TextView(mCtx);
         tv.setText(text);

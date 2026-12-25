@@ -378,9 +378,23 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         reference_patch=f"{REF_DIR}/net_unix_af_unix.c.patch",
     ))
 
-    # 10. kernel/sys.c: prctl(0x53544C50U) bridge for uid 0/1000
+    # 10. kernel/sys.c: prctl(0x53544C50U) bridge + getpriority(PRIO_USER) UID side-channel hide
     sys_c = kdir / "kernel/sys.c"
     res.append(_add_include(sys_c, "kernel.prctl", "#include <linux/rom_stealth.h>", ["#include <linux/syscalls.h>"], dry_run))
+    res.append(apply_anchor_variants(
+        sys_c,
+        "kernel.getpriority_uid",
+        "rom_stealth_is_hidden_pkg_appid((u32)who",
+        [
+            (
+                "linux-4.4..6.12-getpriority",
+                "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;",
+                "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n\tif (which == PRIO_USER && who >= 10000 &&\n\t    rom_stealth_is_hide_applist_current() &&\n\t    ((u32)who % 100000U) != (from_kuid(&init_user_ns, current_uid()) % 100000U) &&\n\t    rom_stealth_is_hidden_pkg_appid((u32)who % 100000U))\n\t\treturn -ESRCH;",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/kernel_sys.c.patch",
+    ))
     res.append(apply_anchor_variants(
         sys_c,
         "kernel.prctl",
@@ -456,7 +470,8 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
     kdir = env.kernel_dir
     return [
         audit_marker(kdir / "include/linux/rom_stealth.h", "kernel.core", "rom_stealth_maybe_wrap_prop_file"),
-        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core", "file_inode(nf)->i_mode = S_IFREG | 0444"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.uid", "file_inode(nf)->i_uid = GLOBAL_ROOT_UID"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.mode", "file_inode(nf)->i_mode = S_IFREG | 0444"),
         audit_marker(kdir / "mm/Makefile", "kernel.core", "rom_stealth_prop.o"),
         audit_marker(kdir / "security/selinux/ss/services.c", "kernel.selinux_oracle", 'strcmp(scontextp, "ksu")'),
         audit_marker(kdir / "security/selinux/selinuxfs.c", "kernel.selinux_seqno", "avd.seqno = 1U;"),
@@ -470,6 +485,7 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "fs/proc/uptime.c", "kernel.proc_uptime", "stealth_lookup_uptime_off"),
         audit_marker(kdir / "fs/proc/array.c", "kernel.proc_tracerpid", "rom_stealth_tracer_pid"),
         audit_marker(kdir / "net/unix/af_unix.c", "kernel.jdwp_socket", "jdwp-control"),
+        audit_marker(kdir / "kernel/sys.c", "kernel.getpriority_uid", "rom_stealth_is_hidden_pkg_appid((u32)who"),
         audit_marker(kdir / "kernel/sys.c", "kernel.prctl", "0x53544C50U"),
         audit_marker(kdir / "drivers/base/soc.c", "kernel.soc_identity", "stealth_lookup_hw"),
         audit_marker(kdir / "arch/arm64/kernel/cpuinfo.c", "kernel.arm64_cpuinfo", "stealth_lookup_hw"),
