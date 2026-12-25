@@ -1,0 +1,27 @@
+diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
+index c3faa39c..a9a0cb41 100644
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -1,3 +1,4 @@
++#include <linux/rom_stealth.h>
+ #include <linux/mm.h>
+ #include <linux/vmacache.h>
+ #include <linux/hugetlb.h>
+@@ -349,6 +350,8 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid)
+ 
+ 	if (file) {
+ 		struct inode *inode = file_inode(vma->vm_file);
++		if (unlikely(rom_stealth_is_hidden_map_file(file)))
++			return;
+ 		dev = inode->i_sb->s_dev;
+ 		ino = inode->i_ino;
+ 		pgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;
+@@ -736,6 +739,8 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
+ 	}
+ 
+ 	smaps_walk.private = mss;
++	if (vma->vm_file && unlikely(rom_stealth_is_hidden_map_file(vma->vm_file)))
++		return 0;
+ 
+ 	/* mmap_sem is held in m_start */
+ 	walk_page_vma(vma, &smaps_walk);

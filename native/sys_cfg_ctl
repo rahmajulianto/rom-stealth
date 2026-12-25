@@ -1,0 +1,1204 @@
+#!/system/bin/sh
+# stealth_profile_ctl v3 - Full 4-Layer Non-Destructive Per-App Multi-Profile Engine
+# 1. External (/sdcard/): Isolates & swaps hidden UDID backups (.snssdk*, snssdk_openudid, .bytedance*, .com.ss.*),
+#    revokes external storage perms, and cleans root/cloud-phone scan folders in /sdcard/Android/data/.
+# 2. Out-of-App Persistence: Swaps per-UID AndroidKeyStore keys (/data/misc/keystore/user_0/<uid>_*),
+#    updates native OS SSAID (/data/system/users/0/settings_ssaid.xml), manages AppOps READ_CLIPBOARD,
+#    and syncs ROM Stealth (Hide Dev/ADB, Hide AppList, Hide A11y).
+# 3. Internal (/data/data, /data/user_de/0, /sdcard/Android/data): Non-destructive atomic swap preserving every profile.
+# 4. Kernel + Native: Syncs /proc/stealth_uid_map (soc_serial, boot_id, uptime, ram, cpu_hw) & .conf for libandroid_prop_compat.so.
+
+STORE="/data/adb/stealth_profiles"
+PUB="/data/adb/stealth_profiles/pub"
+KERNEL_MAP="/proc/stealth_uid_map"
+KEYSTORE_DIR="/data/misc/keystore/user_0"
+SSAID_XML="/data/system/users/0/settings_ssaid.xml"
+DEVICES_DB="/system/etc/stealth_devices.db"
+
+BACKUP_ROOT="/sdcard/StealthBackups"
+HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .utdid* .umeng* .cuid* .turing* .push_deviceid"
+
+mkdir -p "$STORE" "$PUB"
+chmod 700 "$STORE" "$PUB" 2>/dev/null
+
+rand_hex() {
+    od -An -tx1 -N "$1" /dev/urandom 2>/dev/null | tr -d ' \n'
+}
+
+get_pkg_uid() {
+    PKG="$1"
+    if [ -d "/data/data/$PKG" ]; then
+        stat -c %u "/data/data/$PKG" 2>/dev/null
+    else
+        dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -n 1
+    fi
+}
+
+is_valid_app_ctx() {
+    case "$1" in
+        u:object_r:*app_data_file:s0*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+read_path_ctx() {
+    [ -e "$1" ] || return 1
+    local C
+    C="$(ls -dZ "$1" 2>/dev/null | awk '{print $1}')"
+    if is_valid_app_ctx "$C"; then
+        printf '%s\n' "$C"
+        return 0
+    fi
+    return 1
+}
+
+compute_app_ctx() {
+    local PKG="$1" UID_NUM="$2"
+    [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null || return 1
+    local USERID=$((UID_NUM / 100000))
+    local APPID=$((UID_NUM % 100000))
+    [ "$APPID" -ge 10000 ] && [ "$APPID" -lt 99000 ] && APPID=$((APPID - 10000))
+    local TSDK
+    TSDK="$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*targetSdk=\([0-9]*\).*/\1/p' | head -n 1)"
+    local C2=$((512 + (USERID & 255)))
+    local C3=$((768 + ((USERID >> 8) & 255)))
+    if [ -n "$TSDK" ] && [ "$TSDK" -ge 28 ] 2>/dev/null; then
+        local C0=$((APPID & 255))
+        local C1=$((256 + ((APPID >> 8) & 255)))
+        printf 'u:object_r:app_data_file:s0:c%d,c%d,c%d,c%d\n' "$C0" "$C1" "$C2" "$C3"
+    else
+        printf 'u:object_r:app_data_file:s0:c%d,c%d\n' "$C2" "$C3"
+    fi
+}
+
+get_app_selinux_ctx() {
+    local PKG="$1" UID_NUM="$2"
+    local PDIR="$STORE/$PKG"
+    local CTX=""
+    CTX="$(read_path_ctx "/data/data/$PKG")" && { printf '%s\n' "$CTX"; return 0; }
+    CTX="$(read_path_ctx "/data/user_de/0/$PKG")" && { printf '%s\n' "$CTX"; return 0; }
+    if [ -f "$PDIR/app_ctx.conf" ]; then
+        CTX="$(head -n 1 "$PDIR/app_ctx.conf" 2>/dev/null | tr -d '\r\n')"
+        if is_valid_app_ctx "$CTX"; then
+            printf '%s\n' "$CTX"
+            return 0
+        fi
+    fi
+    CTX="$(read_path_ctx "$PDIR/default/data")" && { printf '%s\n' "$CTX"; return 0; }
+    CTX="$(read_path_ctx "$PDIR/default/user_de")" && { printf '%s\n' "$CTX"; return 0; }
+    for pd in "$PDIR"/*/data "$PDIR"/*/user_de; do
+        [ -d "$pd" ] || continue
+        CTX="$(read_path_ctx "$pd")" && { printf '%s\n' "$CTX"; return 0; }
+    done
+    [ -z "$UID_NUM" ] && UID_NUM="$(get_pkg_uid "$PKG")"
+    CTX="$(compute_app_ctx "$PKG" "$UID_NUM")" && { printf '%s\n' "$CTX"; return 0; }
+    return 1
+}
+
+save_app_selinux_ctx() {
+    local PKG="$1" CTX="$2"
+    if is_valid_app_ctx "$CTX"; then
+        mkdir -p "$STORE/$PKG" 2>/dev/null
+        printf '%s\n' "$CTX" > "$STORE/$PKG/app_ctx.conf" 2>/dev/null
+        chmod 600 "$STORE/$PKG/app_ctx.conf" 2>/dev/null
+    fi
+}
+
+apply_dir_ctx() {
+    local DIR="$1" CTX="$2"
+    [ -d "$DIR" ] || return 0
+    if is_valid_app_ctx "$CTX"; then
+        chcon -R "$CTX" "$DIR" >/dev/null 2>&1
+    else
+        restorecon -R "$DIR" >/dev/null 2>&1
+    fi
+}
+
+clean_sdcard_scan_bait() {
+    for bait in \
+        com.topjohnwu.magisk com.devadvance.rootcloak2 com.kingroot.kinguser \
+        com.baidu.easyroot com.shuame.rootgenius com.mtk.user2root com.rd.user2root \
+        hh.root com.redfinger.filemanager com.redfinger.monitor \
+        com.longene.lglocation com.longene.lglocations com.migu.agent \
+        com.migu.controller com.qihoo.permmgr org.appspot.apprtc; do
+        [ -e "/sdcard/Android/data/$bait" ] && rm -rf "/sdcard/Android/data/$bait" 2>/dev/null
+    done
+}
+
+set_stealth_list_member() {
+    SKEY="$1"; PKG="$2"; ENABLE="$3"
+    CUR="$(settings get secure "$SKEY" 2>/dev/null)"
+    [ "$CUR" = "null" ] && CUR=""
+    if [ "$ENABLE" = "1" ]; then
+        if [ -z "$CUR" ]; then
+            settings put secure "$SKEY" "$PKG" >/dev/null 2>&1
+        elif ! echo ",$CUR," | grep -q ",$PKG,"; then
+            settings put secure "$SKEY" "$CUR,$PKG" >/dev/null 2>&1
+        fi
+    else
+        if [ -n "$CUR" ]; then
+            NEW="$(echo "$CUR" | tr ',' '\n' | grep -vx "$PKG" | tr '\n' ',' | sed 's/,$//')"
+            settings put secure "$SKEY" "$NEW" >/dev/null 2>&1
+        fi
+    fi
+}
+
+sync_kernel_stealth_lists() {
+    [ -w "$KERNEL_MAP" ] || return 0
+    local CSV UIDS P U
+    for PAIR in "rom_stealth_hide_dev_apps:hide_dev" "rom_stealth_hide_applist_apps:hide_al" "rom_stealth_hidden_packages:hidden_pkgs"; do
+        local SKEY="${PAIR%%:*}"
+        local PREFIX="${PAIR#*:}"
+        CSV="$(settings get secure "$SKEY" 2>/dev/null)"
+        [ "$CSV" = "null" ] && CSV=""
+        if [ "$PREFIX" = "hidden_pkgs" ]; then
+            CSV="com.resukisu.resukisu,org.bakasu.bakasu,com.android.stealthprofiles,org.omnirom.omnistyle,org.lineageos.settings.doze,com.topjohnwu.magisk,me.weishu.kernelsu,org.lsposed.manager${CSV:+,$CSV}"
+        fi
+        UIDS=""
+        for P in $(printf '%s' "$CSV" | tr ',' ' '); do
+            [ -n "$P" ] || continue
+            U="$(get_pkg_uid "$P")"
+            if [ -n "$U" ] && [ "$U" -ge 10000 ] 2>/dev/null; then
+                UIDS="${UIDS:+$UIDS,}$U"
+            fi
+        done
+        printf '%s:%s\n' "$PREFIX" "$UIDS" > "$KERNEL_MAP" 2>/dev/null
+    done
+}
+
+apply_runtime_flags() {
+    PKG="$1"; CONF="$2"
+    [ -f "$CONF" ] || return 0
+    HA="$(sed -n 's/^HIDE_APPS=//p' "$CONF" | head -n 1)"
+    CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF" | head -n 1)"
+
+    set_stealth_list_member rom_stealth_hide_dev_apps "$PKG" 1
+    set_stealth_list_member rom_stealth_hide_a11y_apps "$PKG" 1
+    set_stealth_list_member rom_stealth_hide_applist_apps "$PKG" "${HA:-1}"
+
+    if [ "${CG:-1}" = "1" ]; then
+        appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
+    else
+        appops set "$PKG" READ_CLIPBOARD default >/dev/null 2>&1
+    fi
+}
+
+harden_app_perms_and_stealth() {
+    PKG="$1"
+    pm revoke "$PKG" android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1
+    pm revoke "$PKG" android.permission.WRITE_EXTERNAL_STORAGE >/dev/null 2>&1
+    appops set "$PKG" READ_EXTERNAL_STORAGE ignore >/dev/null 2>&1
+    appops set "$PKG" WRITE_EXTERNAL_STORAGE ignore >/dev/null 2>&1
+    appops set "$PKG" LEGACY_STORAGE ignore >/dev/null 2>&1
+
+    for skey in rom_stealth_hide_dev_apps rom_stealth_hide_applist_apps rom_stealth_hide_a11y_apps; do
+        set_stealth_list_member "$skey" "$PKG" 1
+    done
+    appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
+}
+
+swap_sdcard_hidden() {
+    PKG="$1"; SRC_PROF="$2"; DST_PROF="$3"
+    PDIR="$STORE/$PKG"
+    SAVE_DIR="$PDIR/$SRC_PROF/sdcard_hidden"
+    REST_DIR="$PDIR/$DST_PROF/sdcard_hidden"
+    mkdir -p "$SAVE_DIR"
+
+    for pat in $HIDDEN_PATS; do
+        for f in /sdcard/$pat /sdcard/Download/$pat /sdcard/Documents/$pat /sdcard/Pictures/$pat /sdcard/DCIM/$pat; do
+            [ -e "$f" ] || continue
+            REL="${f#/sdcard/}"
+            mkdir -p "$SAVE_DIR/$(dirname "$REL")"
+            mv -f "$f" "$SAVE_DIR/$REL" 2>/dev/null
+        done
+    done
+
+    if [ -d "$REST_DIR" ]; then
+        (cd "$REST_DIR" && find . -mindepth 1 -maxdepth 2 | while read -r item; do
+            clean="${item#./}"
+            if [ -e "$REST_DIR/$clean" ] && [ ! -e "/sdcard/$clean" ]; then
+                mkdir -p "/sdcard/$(dirname "$clean")"
+                mv -f "$REST_DIR/$clean" "/sdcard/$clean" 2>/dev/null
+            fi
+        done)
+    fi
+}
+
+swap_keystore_for_uid() {
+    PKG="$1"; UID_NUM="$2"; SRC_PROF="$3"; DST_PROF="$4"
+    [ -d "$KEYSTORE_DIR" ] || return 0
+    PDIR="$STORE/$PKG"
+    KS_SAVE="$PDIR/$SRC_PROF/keystore"
+    KS_REST="$PDIR/$DST_PROF/keystore"
+    mkdir -p "$KS_SAVE"
+
+    for kf in "$KEYSTORE_DIR/${UID_NUM}_"*; do
+        [ -e "$kf" ] || continue
+        mv -f "$kf" "$KS_SAVE/" 2>/dev/null
+    done
+
+    if [ -d "$KS_REST" ]; then
+        for kf in "$KS_REST/${UID_NUM}_"*; do
+            [ -e "$kf" ] || continue
+            mv -f "$kf" "$KEYSTORE_DIR/" 2>/dev/null
+        done
+        chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+        chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+        restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+    fi
+}
+
+update_os_ssaid() {
+    PKG="$1"; NEW_SSAID="$2"
+    [ -f "$SSAID_XML" ] && [ -n "$NEW_SSAID" ] || return 0
+    if grep -q "package=\"$PKG\"" "$SSAID_XML" 2>/dev/null; then
+        sed -i "/package=\"$PKG\"/ s/value=\"[^\"]*\"/value=\"$NEW_SSAID\"/g; /package=\"$PKG\"/ s/defaultValue=\"[^\"]*\"/defaultValue=\"$NEW_SSAID\"/g" "$SSAID_XML" 2>/dev/null
+    fi
+}
+
+write_preset() {
+    CONF="$1"
+    PRESET="$2"
+    SSAID="$3"
+    SOC_HEX="$4"
+    BOOT_HEX="${5:-$(rand_hex 16)}"
+    HIDE_APPS="${6:-1}"
+    CLIP_GUARD="${7:-1}"
+    DEEP_NATIVE="${8:-1}"
+    SERIAL="$(rand_hex 5 | tr 'a-f' 'A-F')"
+    MEDIA_DRM_ID="$(rand_hex 32)"
+    PLATFORM="lahaina"
+
+    case "$PRESET" in
+        db:*)
+            LINE_NUM="${PRESET#db:}"
+            ROW="$(sed -n "${LINE_NUM}p" "$DEVICES_DB" 2>/dev/null)"
+            if [ -n "$ROW" ]; then
+                DB_BRAND="$(printf '%s' "$ROW" | cut -d'|' -f1)"
+                DB_MKT="$(printf '%s' "$ROW" | cut -d'|' -f2)"
+                DB_MODEL="$(printf '%s' "$ROW" | cut -d'|' -f3)"
+                DB_DEV="$(printf '%s' "$ROW" | cut -d'|' -f4)"
+                DB_PROD="$(printf '%s' "$ROW" | cut -d'|' -f5)"
+                DB_FP="$(printf '%s' "$ROW" | cut -d'|' -f6)"
+                if [ "$DB_BRAND" = "Stock" ]; then
+                    PRESET="stock"
+                    MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
+                    BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
+                    FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+                else
+                    MODEL="$DB_MODEL"; MANUF="$DB_BRAND"
+                    FP="$DB_FP"; RAM_MB="0"
+                    FP_BRAND="${DB_FP%%/*}"
+                    FP_REST="${DB_FP#*/}"
+                    FP_PROD="${FP_REST%%/*}"
+                    FP_DEV_PART="${FP_REST#*/}"
+                    FP_DEV="${FP_DEV_PART%%:*}"
+                    BRAND="${FP_BRAND:-$DB_BRAND}"
+                    PRODUCT="${FP_PROD:-${DB_PROD:-$DB_DEV}}"
+                    DEVICE="${FP_DEV:-$DB_DEV}"
+                    BOARD="$DEVICE"
+                    case "$DB_BRAND" in
+                        Google)  HARDWARE="$DEVICE"; PLATFORM="gs101"; CPU_HW="Google_Tensor" ;;
+                        Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450" ;;
+                        Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA" ;;
+                        HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990" ;;
+                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA" ;;
+                    esac
+                fi
+            else
+                PRESET="stock"
+                MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
+                BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
+                FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+            fi
+            ;;
+        stock|*)
+            PRESET="stock"
+            MODEL="Redmi Note 7"; BRAND="xiaomi"; MANUF="Xiaomi"; DEVICE="lavender"; PRODUCT="lavender"
+            BOARD="sdm660"; PLATFORM="sdm660"; HARDWARE="qcom"; CPU_HW="Qualcomm_Technologies,_Inc_SDM660"; RAM_MB="0"
+            FP="xiaomi/lavender/lavender:10/QKQ1.190910.002/V12.5.1.0.QFGMIXM:user/release-keys"
+            ;;
+    esac
+
+    UPTIME_OFF=$(( (0x$(rand_hex 2) % 60000) + 1800 ))
+
+    cat > "$CONF" << EOF
+PRESET=$PRESET
+SSAID=$SSAID
+SOC_SERIAL=$SOC_HEX
+BOOT_ID=$BOOT_HEX
+UPTIME_OFF=$UPTIME_OFF
+RAM_MB=$RAM_MB
+CPU_HW=$CPU_HW
+MODEL=$MODEL
+BRAND=$BRAND
+MANUFACTURER=$MANUF
+DEVICE=$DEVICE
+PRODUCT=$PRODUCT
+BOARD=$BOARD
+PLATFORM=$PLATFORM
+HARDWARE=$HARDWARE
+FINGERPRINT=$FP
+SERIAL=$SERIAL
+MEDIA_DRM_ID=$MEDIA_DRM_ID
+HIDE_APPS=$HIDE_APPS
+CLIP_GUARD=$CLIP_GUARD
+DEEP_NATIVE=$DEEP_NATIVE
+EOF
+    chmod 644 "$CONF"
+}
+
+publish_profile() {
+    PKG="$1"
+    PROF="$2"
+    PDIR="$STORE/$PKG"
+    CONF="$PDIR/$PROF/profile.conf"
+    [ -f "$CONF" ] || return 1
+    UID_NUM="$(get_pkg_uid "$PKG")"
+    cp -f "$CONF" "$PUB/$PKG.conf"
+    chmod 644 "$PUB/$PKG.conf"
+    chcon u:object_r:shell_data_file:s0 "$PUB/$PKG.conf" 2>/dev/null
+
+    SSAID_VAL="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
+    update_os_ssaid "$PKG" "$SSAID_VAL"
+    if [ -n "$SSAID_VAL" ]; then
+        settings put secure "rom_stealth_ssaid_${PKG}" "$SSAID_VAL" >/dev/null 2>&1
+    else
+        settings delete secure "rom_stealth_ssaid_${PKG}" >/dev/null 2>&1
+    fi
+    apply_runtime_flags "$PKG" "$CONF"
+
+    if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null; then
+        # Write app-private readable copy inside /data/data/<pkg>/ (100% SELinux-safe for untrusted_app)
+        APP_CTX="$(get_app_selinux_ctx "$PKG" "$UID_NUM")"
+        save_app_selinux_ctx "$PKG" "$APP_CTX"
+        if [ -d "/data/data/$PKG" ]; then
+            if ! read_path_ctx "/data/data/$PKG" >/dev/null; then
+                chown -R "$UID_NUM:$UID_NUM" "/data/data/$PKG" 2>/dev/null
+                apply_dir_ctx "/data/data/$PKG" "$APP_CTX"
+                fix_app_lib_symlink "$PKG" "$UID_NUM" "/data/data/$PKG"
+                is_valid_app_ctx "$APP_CTX" && [ -L "/data/data/$PKG/lib" ] && chcon -h "$APP_CTX" "/data/data/$PKG/lib" 2>/dev/null
+            fi
+            cp -f "$CONF" "/data/data/$PKG/.stealth_profile.conf"
+            chown "$UID_NUM:$UID_NUM" "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
+            chmod 600 "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
+            if is_valid_app_ctx "$APP_CTX"; then
+                chcon "$APP_CTX" "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
+            else
+                restorecon "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
+            fi
+        fi
+        if [ -d "/data/user_de/0/$PKG" ] && ! read_path_ctx "/data/user_de/0/$PKG" >/dev/null; then
+            chown -R "$UID_NUM:$UID_NUM" "/data/user_de/0/$PKG" 2>/dev/null
+            apply_dir_ctx "/data/user_de/0/$PKG" "$APP_CTX"
+        fi
+        cp -f "$CONF" "$PUB/uid_$UID_NUM.conf"
+        chmod 644 "$PUB/uid_$UID_NUM.conf"
+        chcon u:object_r:shell_data_file:s0 "$PUB/uid_$UID_NUM.conf" 2>/dev/null
+        DN_VAL="$(sed -n 's/^DEEP_NATIVE=//p' "$CONF" | head -n 1)"
+        SOC_HEX="$(sed -n 's/^SOC_SERIAL=//p' "$CONF" | head -n 1)"
+        BOOT_HEX="$(sed -n 's/^BOOT_ID=//p' "$CONF" | head -n 1)"
+        UP_OFF="$(sed -n 's/^UPTIME_OFF=//p' "$CONF" | head -n 1)"
+        RAM_VAL="$(sed -n 's/^RAM_MB=//p' "$CONF" | head -n 1)"
+        HW_VAL="$(sed -n 's/^CPU_HW=//p' "$CONF" | head -n 1)"
+        PRESET_VAL="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
+        if [ -w "$KERNEL_MAP" ]; then
+            if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ] && [ -n "$SOC_HEX" ]; then
+                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "${HW_VAL:-Qualcomm_Technologies,_Inc_SDM660}" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+            else
+                printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
+            fi
+        fi
+    fi
+}
+
+ensure_default() {
+    PKG="$1"
+    PDIR="$STORE/$PKG"
+    if [ ! -f "$PDIR/meta.conf" ]; then
+        mkdir -p "$PDIR/default"
+        SSAID="$(rand_hex 8)"
+        SOC_HEX="$(rand_hex 4)"
+        BOOT_HEX="$(rand_hex 16)"
+        write_preset "$PDIR/default/profile.conf" "stock" "$SSAID" "$SOC_HEX" "$BOOT_HEX" 1 1 1
+        printf 'ACTIVE=default\nPROFILES=default\n' > "$PDIR/meta.conf"
+    fi
+}
+
+default_db_preset() {
+    if [ -f "$DEVICES_DB" ]; then
+        local LN="$(grep -n '^Google|.*Pixel 6|' "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
+        [ -n "$LN" ] && { echo "db:$LN"; return 0; }
+        LN="$(awk -F'|' 'NR>1 && $1 != "Stock" {print NR; exit}' "$DEVICES_DB" 2>/dev/null)"
+        [ -n "$LN" ] && { echo "db:$LN"; return 0; }
+    fi
+    echo "stock"
+}
+
+cmd_create() {
+    local REQ_PKG="$1"
+    local REQ_NAME="$2"
+    local REQ_PRESET="${3:-}"
+    [ -z "$REQ_PRESET" ] || [ "$REQ_PRESET" = "auto" ] && REQ_PRESET="$(default_db_preset)"
+    local REQ_SWITCH="${4:-0}"
+    [ -z "$REQ_PKG" ] || [ -z "$REQ_NAME" ] && { echo "ERR:Usage: create <pkg> <name> [preset] [switch_now]"; exit 1; }
+    ensure_default "$REQ_PKG"
+    PDIR="$STORE/$REQ_PKG"
+    if [ -d "$PDIR/$REQ_NAME" ]; then
+        echo "ERR:Profile '$REQ_NAME' already exists"
+        exit 1
+    fi
+    mkdir -p "$PDIR/$REQ_NAME"
+    local NEW_SSAID="$(rand_hex 8)"
+    local NEW_SOC="$(rand_hex 4)"
+    local NEW_BOOT="$(rand_hex 16)"
+    write_preset "$PDIR/$REQ_NAME/profile.conf" "$REQ_PRESET" "$NEW_SSAID" "$NEW_SOC" "$NEW_BOOT" 1 1 1
+    PROFS="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf")"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    printf 'ACTIVE=%s\nPROFILES=%s,%s\n' "$ACT" "$PROFS" "$REQ_NAME" > "$PDIR/meta.conf"
+    clean_sdcard_scan_bait
+    harden_app_perms_and_stealth "$REQ_PKG"
+    if [ "$REQ_SWITCH" = "1" ]; then
+        cmd_switch "$REQ_PKG" "$REQ_NAME"
+    else
+        publish_profile "$REQ_PKG" "$ACT"
+        echo "CREATED:$REQ_NAME:$NEW_SSAID:$NEW_SOC"
+    fi
+}
+
+cmd_switch() {
+    PKG="$1"; TARGET="$2"
+    [ -z "$PKG" ] || [ -z "$TARGET" ] && { echo "ERR:Usage: switch <pkg> <profile>"; exit 1; }
+    ensure_default "$PKG"
+    PDIR="$STORE/$PKG"
+    [ -d "$PDIR/$TARGET" ] || { echo "ERR:Profile '$TARGET' not found"; exit 1; }
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    UID_NUM="$(get_pkg_uid "$PKG")"
+    [ -n "$UID_NUM" ] || { echo "ERR:Package $PKG not installed"; exit 1; }
+
+    am force-stop "$PKG" >/dev/null 2>&1
+    airplane_on
+
+    if [ "$ACT" != "$TARGET" ]; then
+        APP_CTX="$(get_app_selinux_ctx "$PKG" "$UID_NUM")"
+        save_app_selinux_ctx "$PKG" "$APP_CTX"
+        mkdir -p "$PDIR/$ACT" "$PDIR/$TARGET"
+        if [ -d "/data/data/$PKG" ]; then
+            rm -rf "$PDIR/$ACT/data"
+            mv "/data/data/$PKG" "$PDIR/$ACT/data"
+        fi
+        if [ -d "/data/user_de/0/$PKG" ]; then
+            rm -rf "$PDIR/$ACT/user_de"
+            mv "/data/user_de/0/$PKG" "$PDIR/$ACT/user_de"
+        fi
+        if [ -d "/sdcard/Android/data/$PKG" ]; then
+            rm -rf "$PDIR/$ACT/ext_data"
+            mv "/sdcard/Android/data/$PKG" "$PDIR/$ACT/ext_data"
+        fi
+
+        swap_sdcard_hidden "$PKG" "$ACT" "$TARGET"
+        swap_keystore_for_uid "$PKG" "$UID_NUM" "$ACT" "$TARGET"
+
+        if [ -d "$PDIR/$TARGET/data" ]; then
+            mv "$PDIR/$TARGET/data" "/data/data/$PKG"
+        else
+            mkdir -p "/data/data/$PKG/cache" "/data/data/$PKG/code_cache" "/data/data/$PKG/files" "/data/data/$PKG/shared_prefs"
+            chmod 700 "/data/data/$PKG"
+        fi
+        chown -R "$UID_NUM:$UID_NUM" "/data/data/$PKG"
+        apply_dir_ctx "/data/data/$PKG" "$APP_CTX"
+        if [ ! -e "/data/data/$PKG/lib" ]; then
+            fix_app_lib_symlink "$PKG" "$UID_NUM" "/data/data/$PKG"
+            is_valid_app_ctx "$APP_CTX" && [ -L "/data/data/$PKG/lib" ] && chcon -h "$APP_CTX" "/data/data/$PKG/lib" >/dev/null 2>&1
+        fi
+
+        if [ -d "$PDIR/$TARGET/user_de" ]; then
+            mv "$PDIR/$TARGET/user_de" "/data/user_de/0/$PKG"
+        else
+            mkdir -p "/data/user_de/0/$PKG/cache" "/data/user_de/0/$PKG/code_cache"
+            chmod 700 "/data/user_de/0/$PKG"
+        fi
+        chown -R "$UID_NUM:$UID_NUM" "/data/user_de/0/$PKG"
+        apply_dir_ctx "/data/user_de/0/$PKG" "$APP_CTX"
+
+        if [ -d "$PDIR/$TARGET/ext_data" ]; then
+            mkdir -p "/sdcard/Android/data"
+            mv "$PDIR/$TARGET/ext_data" "/sdcard/Android/data/$PKG"
+        fi
+
+        PROFS="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf")"
+        printf 'ACTIVE=%s\nPROFILES=%s\n' "$TARGET" "$PROFS" > "$PDIR/meta.conf"
+    fi
+
+    clean_sdcard_scan_bait
+    harden_app_perms_and_stealth "$PKG"
+    publish_profile "$PKG" "$TARGET"
+    airplane_off
+    echo "SWITCHED:$PKG:$TARGET:UID=$UID_NUM"
+}
+
+cmd_delete() {
+    PKG="$1"; TARGET="$2"
+    [ -z "$PKG" ] || [ -z "$TARGET" ] && { echo "ERR:Usage: delete <pkg> <profile>"; exit 1; }
+    PDIR="$STORE/$PKG"
+    [ -f "$PDIR/meta.conf" ] || { echo "ERR:No profiles configured for $PKG"; exit 1; }
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    if [ "$TARGET" = "default" ] || [ "$TARGET" = "$ACT" ]; then
+        echo "ERR:Cannot delete default or currently active profile"
+        exit 1
+    fi
+    [ -d "$PDIR/$TARGET" ] || { echo "ERR:Profile '$TARGET' not found"; exit 1; }
+    rm -rf "$PDIR/$TARGET"
+    PROFS="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf")"
+    NEW_PROFS="$(echo "$PROFS" | tr ',' '\n' | grep -vx "$TARGET" | tr '\n' ',' | sed 's/,$//')"
+    [ -z "$NEW_PROFS" ] && NEW_PROFS="default"
+    printf 'ACTIVE=%s\nPROFILES=%s\n' "$ACT" "$NEW_PROFS" > "$PDIR/meta.conf"
+    echo "DELETED:$PKG:$TARGET"
+}
+
+cmd_set_preset() {
+    PKG="$1"; PRESET="$2"
+    ensure_default "$PKG"
+    PDIR="$STORE/$PKG"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    CONF="$PDIR/$ACT/profile.conf"
+    SSAID="$(sed -n 's/^SSAID=//p' "$CONF")"
+    SOC_HEX="$(sed -n 's/^SOC_SERIAL=//p' "$CONF")"
+    BOOT_HEX="$(sed -n 's/^BOOT_ID=//p' "$CONF")"
+    HA="$(sed -n 's/^HIDE_APPS=//p' "$CONF")"
+    CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF")"
+    DN="$(sed -n 's/^DEEP_NATIVE=//p' "$CONF")"
+    write_preset "$CONF" "$PRESET" "${SSAID:-$(rand_hex 8)}" "${SOC_HEX:-$(rand_hex 4)}" "${BOOT_HEX:-$(rand_hex 16)}" "${HA:-1}" "${CG:-1}" "${DN:-1}"
+    harden_app_perms_and_stealth "$PKG"
+    publish_profile "$PKG" "$ACT"
+    am force-stop "$PKG" >/dev/null 2>&1
+    echo "PRESET_SET:$PKG:$ACT:$PRESET"
+}
+
+cmd_set_flag() {
+    PKG="$1"; KEY="$2"; VAL="$3"
+    ensure_default "$PKG"
+    PDIR="$STORE/$PKG"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    CONF="$PDIR/$ACT/profile.conf"
+    if grep -q "^${KEY}=" "$CONF"; then
+        sed -i "s/^${KEY}=.*/${KEY}=${VAL}/" "$CONF"
+    else
+        printf '%s=%s\n' "$KEY" "$VAL" >> "$CONF"
+    fi
+    publish_profile "$PKG" "$ACT"
+    echo "FLAG_SET:$PKG:$KEY=$VAL"
+}
+
+cmd_regen_ids() {
+    PKG="$1"
+    ensure_default "$PKG"
+    PDIR="$STORE/$PKG"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    CONF="$PDIR/$ACT/profile.conf"
+    NEW_SSAID="$(rand_hex 8)"
+    NEW_SOC="$(rand_hex 4)"
+    NEW_BOOT="$(rand_hex 16)"
+    NEW_SER="$(rand_hex 5 | tr 'a-f' 'A-F')"
+    NEW_DRM="$(rand_hex 32)"
+    NEW_UP=$(( (0x$(rand_hex 2) % 60000) + 1800 ))
+    sed -i "s/^SSAID=.*/SSAID=$NEW_SSAID/; s/^SOC_SERIAL=.*/SOC_SERIAL=$NEW_SOC/; s/^BOOT_ID=.*/BOOT_ID=$NEW_BOOT/; s/^SERIAL=.*/SERIAL=$NEW_SER/; s/^UPTIME_OFF=.*/UPTIME_OFF=$NEW_UP/" "$CONF"
+    if grep -q '^MEDIA_DRM_ID=' "$CONF"; then
+        sed -i "s/^MEDIA_DRM_ID=.*/MEDIA_DRM_ID=$NEW_DRM/" "$CONF"
+    else
+        printf 'MEDIA_DRM_ID=%s\n' "$NEW_DRM" >> "$CONF"
+    fi
+    publish_profile "$PKG" "$ACT"
+    am force-stop "$PKG" >/dev/null 2>&1
+    airplane_on
+    sleep 1
+    airplane_off
+    echo "REGEN:$PKG:$ACT:$NEW_SSAID:$NEW_SOC"
+}
+
+cmd_status() {
+    PKG="$1"
+    PDIR="$STORE/$PKG"
+    if [ ! -f "$PDIR/meta.conf" ]; then
+        echo "ACTIVE=default"
+        echo "PROFILES=default"
+        echo "PROTECTED=0"
+        return 0
+    fi
+    cat "$PDIR/meta.conf"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    echo "PROTECTED=1"
+    [ -f "$PDIR/$ACT/profile.conf" ] && cat "$PDIR/$ACT/profile.conf"
+}
+
+cmd_list_summary() {
+    for d in "$STORE"/*; do
+        [ -d "$d" ] || continue
+        [ -f "$d/meta.conf" ] || continue
+        PKG="$(basename "$d")"
+        ACT="$(sed -n 's/^ACTIVE=//p' "$d/meta.conf" | head -n 1)"
+        PROFS="$(sed -n 's/^PROFILES=//p' "$d/meta.conf" | head -n 1)"
+        CNT="$(echo "$PROFS" | tr ',' '\n' | grep -c '.')"
+        MODEL="Redmi Note 7"
+        PRESET="stock"
+        if [ -f "$d/$ACT/profile.conf" ]; then
+            M="$(sed -n 's/^MODEL=//p' "$d/$ACT/profile.conf" | head -n 1)"
+            P="$(sed -n 's/^PRESET=//p' "$d/$ACT/profile.conf" | head -n 1)"
+            [ -n "$M" ] && MODEL="$M"
+            [ -n "$P" ] && PRESET="$P"
+        fi
+        printf '%s|%s|%s|%s|%s\n' "$PKG" "${ACT:-default}" "$MODEL" "$PRESET" "${CNT:-1}"
+    done
+    echo "LIST_END"
+}
+
+cmd_cleanup() {
+    PKG="$1"
+    [ -z "$PKG" ] && { echo "ERR:Usage: cleanup <pkg>"; exit 1; }
+    am force-stop "$PKG" >/dev/null 2>&1
+    CLEANED=0
+
+    # 1. Clean hidden tracking / UDID residue files on /sdcard/
+    for pat in $HIDDEN_PATS; do
+        for f in /sdcard/$pat /sdcard/Download/$pat /sdcard/Documents/$pat /sdcard/Pictures/$pat /sdcard/DCIM/$pat; do
+            [ -e "$f" ] || continue
+            rm -rf "$f" 2>/dev/null && CLEANED=$((CLEANED + 1))
+        done
+    done
+
+    # 2. Clean app internal & external caches (preserves logged-in data)
+    for cdir in "/data/data/$PKG/cache" "/data/data/$PKG/code_cache" "/data/user_de/0/$PKG/cache" "/data/user_de/0/$PKG/code_cache" "/sdcard/Android/data/$PKG/cache"; do
+        if [ -d "$cdir" ]; then
+            rm -rf "$cdir"/* 2>/dev/null
+            CLEANED=$((CLEANED + 1))
+        fi
+    done
+    [ -f "/data/data/$PKG/.stealth_accounts.properties" ] && rm -f "/data/data/$PKG/.stealth_accounts.properties" 2>/dev/null && CLEANED=$((CLEANED + 1))
+
+    # 3. Clean root/cloud-phone scan bait folders & re-enforce storage isolation
+    clean_sdcard_scan_bait
+    harden_app_perms_and_stealth "$PKG"
+    echo "CLEANED:$PKG:$CLEANED"
+}
+
+airplane_on() {
+    settings put global airplane_mode_on 1 >/dev/null 2>&1
+    am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1
+    sleep 1
+}
+
+airplane_off() {
+    settings put global airplane_mode_on 0 >/dev/null 2>&1
+    am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false >/dev/null 2>&1
+}
+
+fix_app_lib_symlink() {
+    local PKG="$1" UID_NUM="$2" DATA_DEST="$3"
+    local LIB_PATH NATIVE_LIB candidate
+    LIB_PATH="$(pm path "$PKG" 2>/dev/null | head -n 1 | sed 's|package:||; s|/[^/]*$||')"
+    [ -n "$LIB_PATH" ] || return 0
+    NATIVE_LIB=""
+    for candidate in "$LIB_PATH/lib" "$LIB_PATH/lib/arm64" "$LIB_PATH/lib/arm"; do
+        if [ -d "$candidate" ]; then
+            NATIVE_LIB="$candidate"
+            break
+        fi
+    done
+    if [ -n "$NATIVE_LIB" ]; then
+        rm -rf "$DATA_DEST/lib" 2>/dev/null
+        ln -s "$NATIVE_LIB" "$DATA_DEST/lib" 2>/dev/null
+        if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null; then
+            chown -h "$UID_NUM:$UID_NUM" "$DATA_DEST/lib" 2>/dev/null
+        fi
+    fi
+}
+
+cmd_backup_tar() {
+    local PKG="$1"
+    local PROF="$2"
+    local INC_EXT="${3:-0}"
+    local BK_NOTES="${4:-}"
+    local BK_MARK_LABEL="${5:-}"
+    local BK_MARK_COLOR="${6:-}"
+    [ -z "$PKG" ] && { echo "ERR:Usage: backup-tar <pkg> [profile] [include_ext] [notes] [mark_label] [mark_color]"; exit 1; }
+    ensure_default "$PKG"
+    local PDIR="$STORE/$PKG"
+    local ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf" | head -n 1)"
+    [ -z "$PROF" ] && PROF="$ACT"
+    [ -d "$PDIR/$PROF" ] || { echo "ERR:Profile '$PROF' not found"; exit 1; }
+    local CONF="$PDIR/$PROF/profile.conf"
+    [ -f "$CONF" ] || { echo "ERR:Missing profile.conf for '$PROF'"; exit 1; }
+
+    local UID_NUM="$(get_pkg_uid "$PKG")"
+    local BK_DIR="$BACKUP_ROOT/$PKG"
+    mkdir -p "$BK_DIR"
+    local TS="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo 0)"
+    local BASE_NAME="${PKG}-${TS}"
+    local OUT_TAR="$BK_DIR/${BASE_NAME}.tar.gz"
+    local OUT_JSON="$BK_DIR/${BASE_NAME}.json"
+    local STAGE="/data/local/tmp/stealth_bk_$$"
+    local DATA_REL="data/user/0/$PKG"
+    local STAGE_APP="$STAGE/$DATA_REL"
+    rm -rf "$STAGE"
+    mkdir -p "$STAGE_APP/.stealth_backup"
+
+    airplane_on
+    cp -f "$CONF" "$STAGE_APP/.stealth_backup/profile.conf"
+    printf 'FORMAT=kuyspoof_stealth_v2\nPKG=%s\nPROFILE=%s\nDATE=%s\n' "$PKG" "$PROF" "$TS" > "$STAGE_APP/.stealth_backup/backup_meta.conf"
+
+    if [ "$PROF" = "$ACT" ]; then
+        am force-stop "$PKG" >/dev/null 2>&1
+        if [ -d "/data/data/$PKG" ]; then
+            tar -cf - --exclude='cache/*' --exclude='code_cache/*' --exclude='./lib' -C "/data/data/$PKG" . 2>/dev/null | tar -xf - -C "$STAGE_APP" 2>/dev/null
+        fi
+        if [ -d "/data/user_de/0/$PKG" ]; then
+            mkdir -p "$STAGE_APP/.stealth_backup/user_de"
+            tar -cf - --exclude='cache/*' --exclude='code_cache/*' -C "/data/user_de/0/$PKG" . 2>/dev/null | tar -xf - -C "$STAGE_APP/.stealth_backup/user_de" 2>/dev/null
+        fi
+        if [ "$INC_EXT" = "1" ] && [ -d "/sdcard/Android/data/$PKG" ]; then
+            mkdir -p "$STAGE_APP/.stealth_backup/ext_data"
+            tar -cf - --exclude='cache/*' -C "/sdcard/Android/data/$PKG" . 2>/dev/null | tar -xf - -C "$STAGE_APP/.stealth_backup/ext_data" 2>/dev/null
+        fi
+        if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null && [ -d "$KEYSTORE_DIR" ]; then
+            for kf in "$KEYSTORE_DIR/${UID_NUM}_"*; do
+                [ -e "$kf" ] || continue
+                mkdir -p "$STAGE_APP/.stealth_backup/keystore"
+                cp -f "$kf" "$STAGE_APP/.stealth_backup/keystore/" 2>/dev/null
+            done
+        fi
+        for pat in $HIDDEN_PATS; do
+            for f in /sdcard/$pat /sdcard/Download/$pat /sdcard/Documents/$pat /sdcard/Pictures/$pat /sdcard/DCIM/$pat; do
+                [ -e "$f" ] || continue
+                local REL="${f#/sdcard/}"
+                mkdir -p "$STAGE_APP/.stealth_backup/sdcard_hidden/$(dirname "$REL")"
+                cp -rf "$f" "$STAGE_APP/.stealth_backup/sdcard_hidden/$REL" 2>/dev/null
+            done
+        done
+    else
+        [ -d "$PDIR/$PROF/data" ] && cp -rf "$PDIR/$PROF/data/"* "$STAGE_APP/" 2>/dev/null
+        [ -d "$PDIR/$PROF/user_de" ] && cp -rf "$PDIR/$PROF/user_de" "$STAGE_APP/.stealth_backup/user_de" 2>/dev/null
+        [ "$INC_EXT" = "1" ] && [ -d "$PDIR/$PROF/ext_data" ] && cp -rf "$PDIR/$PROF/ext_data" "$STAGE_APP/.stealth_backup/ext_data" 2>/dev/null
+        [ -d "$PDIR/$PROF/keystore" ] && cp -rf "$PDIR/$PROF/keystore" "$STAGE_APP/.stealth_backup/keystore" 2>/dev/null
+        [ -d "$PDIR/$PROF/sdcard_hidden" ] && cp -rf "$PDIR/$PROF/sdcard_hidden" "$STAGE_APP/.stealth_backup/sdcard_hidden" 2>/dev/null
+    fi
+
+    # KuySpoof-compatible nested filessaid.tar.gz inside data/user/0/<pkg>/
+    if [ -f "$SSAID_XML" ]; then
+        tar -czf "$STAGE_APP/filessaid.tar.gz" -C / "data/system/users/0/settings_ssaid.xml" 2>/dev/null || true
+    fi
+
+    tar -czf "$OUT_TAR" -C "$STAGE" "$DATA_REL" 2>/dev/null
+    local TAR_RC=$?
+    rm -rf "$STAGE"
+
+    if [ "$TAR_RC" -ne 0 ] || [ ! -s "$OUT_TAR" ]; then
+        rm -f "$OUT_TAR" 2>/dev/null
+        airplane_off
+        echo "ERR:Failed to create tar.gz archive (rc=$TAR_RC)"
+        exit 1
+    fi
+
+    local BK_MODEL="$(sed -n 's/^MODEL=//p' "$CONF" | head -n 1)"
+    local BK_BRAND="$(sed -n 's/^BRAND=//p' "$CONF" | head -n 1)"
+    local BK_BOARD="$(sed -n 's/^BOARD=//p' "$CONF" | head -n 1)"
+    local BK_FP="$(sed -n 's/^FINGERPRINT=//p' "$CONF" | head -n 1)"
+    local BK_SSAID="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
+    local BK_SOC="$(sed -n 's/^SOC_SERIAL=//p' "$CONF" | head -n 1)"
+    local BK_AFTER_COLON="${BK_FP#*:}"
+    local BK_REL="${BK_AFTER_COLON%%/*}"
+    local BK_REST1="${BK_AFTER_COLON#*/}"
+    local BK_ID="${BK_REST1%%/*}"
+    local BK_REST2="${BK_REST1#*/}"
+    local BK_INC="${BK_REST2%%:*}"
+    local BK_SDK="$(getprop ro.build.version.sdk 2>/dev/null)"
+    local BK_KERNEL="$(uname -r 2>/dev/null)"
+    local BK_VERNAME="$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1)"
+    local BK_VERCODE="$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1)"
+    local BK_SIZE="$(stat -c %s "$OUT_TAR" 2>/dev/null || wc -c < "$OUT_TAR")"
+
+    local BK_IS_MARKED="false"
+    [ -n "$BK_MARK_LABEL" ] && BK_IS_MARKED="true"
+    local BK_NOTES_JSON="$(printf '%s' "$BK_NOTES" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+    local BK_MLABEL_JSON="$(printf '%s' "$BK_MARK_LABEL" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+    local BK_MCOLOR_JSON="$(printf '%s' "$BK_MARK_COLOR" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+
+    cat > "$OUT_JSON" << EOF
+{
+  "packageName": "$PKG",
+  "appName": "$PKG",
+  "versionName": "${BK_VERNAME:-unknown}",
+  "versionCode": ${BK_VERCODE:-0},
+  "backupDate": "$TS",
+  "notes": "$BK_NOTES_JSON",
+  "isMarked": $BK_IS_MARKED,
+  "markLabel": "$BK_MLABEL_JSON",
+  "markColor": "$BK_MCOLOR_JSON",
+  "profileName": "$PROF",
+  "includeSsaid": true,
+  "includeProp": false,
+  "BOARD": "$BK_BOARD",
+  "FINGERPRINT": "$BK_FP",
+  "BRAND": "$BK_BRAND",
+  "MODEL": "$BK_MODEL",
+  "RELEASE": "${BK_REL:-11}",
+  "SDK": "${BK_SDK:-30}",
+  "BUILDID": "${BK_ID:-unknown}",
+  "INCREMENTAL": "${BK_INC:-unknown}",
+  "ANDROIDID": "$BK_SSAID",
+  "SOC_SERIAL": "$BK_SOC",
+  "ROM": "CEOS 11.3",
+  "KERNEL": "$BK_KERNEL",
+  "ROOT": "BakaSU",
+  "MODULES": "None",
+  "OPERATOR": "",
+  "WIFI": ""
+}
+EOF
+    airplane_off
+    echo "BACKUP_OK:$OUT_TAR:$BK_SIZE"
+}
+
+_emit_backup_line() {
+    local tf="$1"
+    local SRC_TAG="$2"
+    local BN="$(basename "$tf")"
+    local SZ="$(stat -c %s "$tf" 2>/dev/null || wc -c < "$tf")"
+    local MT="$(stat -c %Y "$tf" 2>/dev/null || echo 0)"
+    local JF="${tf%.tar.gz}.json"
+    local J_NOTES="" J_MLABEL="" J_MCOLOR=""
+    if [ -f "$JF" ]; then
+        J_NOTES="$(sed -n 's/^[[:space:]]*"notes"[[:space:]]*:[[:space:]]*"\(.*\)".*/\1/p' "$JF" | head -n 1 | tr -d '|\n\r')"
+        J_MLABEL="$(sed -n 's/^[[:space:]]*"markLabel"[[:space:]]*:[[:space:]]*"\(.*\)".*/\1/p' "$JF" | head -n 1 | tr -d '|\n\r')"
+        J_MCOLOR="$(sed -n 's/^[[:space:]]*"markColor"[[:space:]]*:[[:space:]]*"\(.*\)".*/\1/p' "$JF" | head -n 1 | tr -d '|\n\r')"
+    fi
+    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$BN" "$tf" "$SZ" "$MT" "$SRC_TAG" "$J_NOTES" "$J_MLABEL" "$J_MCOLOR"
+}
+
+cmd_list_backups() {
+    local PKG="$1"
+    [ -z "$PKG" ] && { echo "ERR:Usage: list-backups <pkg>"; exit 1; }
+    for bdir in "$BACKUP_ROOT/$PKG" "/sdcard/KuySpoof/$PKG"; do
+        [ -d "$bdir" ] || continue
+        for tf in "$bdir"/*.tar.gz; do
+            [ -f "$tf" ] || continue
+            local SRC_TAG="Stealth"
+            echo "$bdir" | grep -q "KuySpoof" && SRC_TAG="KuySpoof"
+            _emit_backup_line "$tf" "$SRC_TAG"
+        done
+    done
+    for rdir in "$BACKUP_ROOT" "/sdcard/KuySpoof"; do
+        [ -d "$rdir" ] || continue
+        for tf in "$rdir"/*.tar.gz; do
+            [ -f "$tf" ] || continue
+            local BN="$(basename "$tf")"
+            local JF="${tf%.tar.gz}.json"
+            local MATCH=0
+            case "$BN" in
+                "${PKG}-"*|"${PKG}_"*|"${PKG}."*) MATCH=1 ;;
+            esac
+            if [ "$MATCH" -eq 0 ] && [ -f "$JF" ]; then
+                grep -q "\"packageName\"[[:space:]]*:[[:space:]]*\"$PKG\"" "$JF" 2>/dev/null && MATCH=1
+            fi
+            if [ "$MATCH" -eq 0 ]; then
+                tar -tzf "$tf" 2>/dev/null | head -n 3 | grep -q "/$PKG" && MATCH=1
+            fi
+            [ "$MATCH" -eq 1 ] || continue
+            local SRC_TAG="Stealth-Flat"
+            echo "$rdir" | grep -q "KuySpoof" && SRC_TAG="KuySpoof-Flat"
+            _emit_backup_line "$tf" "$SRC_TAG"
+        done
+    done
+    echo "BACKUPS_END"
+}
+
+cmd_set_backup_meta() {
+    local TAR_PATH="$1"
+    local NOTES="$2"
+    local MARK_LABEL="$3"
+    local MARK_COLOR="$4"
+    [ -z "$TAR_PATH" ] && { echo "ERR:Usage: set-backup-meta <tar_path> <notes> <mark_label> <mark_color>"; exit 1; }
+    case "$TAR_PATH" in
+        /sdcard/StealthBackups/*.tar.gz|/sdcard/KuySpoof/*.tar.gz) ;;
+        *) echo "ERR:Refusing meta update outside backup root: $TAR_PATH"; exit 1 ;;
+    esac
+    local JF="${TAR_PATH%.tar.gz}.json"
+    local IS_MARKED="false"
+    [ -n "$MARK_LABEL" ] && IS_MARKED="true"
+    local N_ESC="$(printf '%s' "$NOTES" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+    local L_ESC="$(printf '%s' "$MARK_LABEL" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+    local C_ESC="$(printf '%s' "$MARK_COLOR" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  ')"
+    if [ -f "$JF" ]; then
+        local TMPJ="${JF}.tmp.$$"
+        awk -v n="$N_ESC" -v m="$IS_MARKED" -v l="$L_ESC" -v c="$C_ESC" '
+        BEGIN { sn=0; sm=0; sl=0; sc=0 }
+        /^[[:space:]]*"notes"[[:space:]]*:/ { print "  \"notes\": \"" n "\","; sn=1; next }
+        /^[[:space:]]*"isMarked"[[:space:]]*:/ { print "  \"isMarked\": " m ","; sm=1; next }
+        /^[[:space:]]*"markLabel"[[:space:]]*:/ { print "  \"markLabel\": \"" l "\","; sl=1; next }
+        /^[[:space:]]*"markColor"[[:space:]]*:/ { print "  \"markColor\": \"" c "\","; sc=1; next }
+        /^[[:space:]]*}[[:space:]]*$/ {
+            if (!sn) print "  ,\"notes\": \"" n "\""
+            if (!sm) print "  ,\"isMarked\": " m
+            if (!sl) print "  ,\"markLabel\": \"" l "\""
+            if (!sc) print "  ,\"markColor\": \"" c "\""
+            print "}"
+            next
+        }
+        { print }
+        ' "$JF" > "$TMPJ" && mv -f "$TMPJ" "$JF"
+    else
+        cat > "$JF" << EOF
+{
+  "notes": "$N_ESC",
+  "isMarked": $IS_MARKED,
+  "markLabel": "$L_ESC",
+  "markColor": "$C_ESC"
+}
+EOF
+    fi
+    echo "META_UPDATED:$JF"
+}
+
+cmd_restore_tar() {
+    local PKG="$1"
+    local TAR_PATH="$2"
+    local TARGET="$3"
+    [ -z "$PKG" ] || [ -z "$TAR_PATH" ] && { echo "ERR:Usage: restore-tar <pkg> <tar_path> [target_profile]"; exit 1; }
+    [ -f "$TAR_PATH" ] && [ -s "$TAR_PATH" ] || { echo "ERR:Archive not found: $TAR_PATH"; exit 1; }
+
+    local UID_NUM="$(get_pkg_uid "$PKG")"
+    [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null || { echo "ERR:Package $PKG is not installed"; exit 1; }
+
+    ensure_default "$PKG"
+    local PDIR="$STORE/$PKG"
+    local ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf" | head -n 1)"
+    [ -z "$TARGET" ] && TARGET="$ACT"
+
+    if [ ! -d "$PDIR/$TARGET" ]; then
+        mkdir -p "$PDIR/$TARGET"
+        local NEW_SSAID="$(rand_hex 8)"
+        local NEW_SOC="$(rand_hex 4)"
+        local NEW_BOOT="$(rand_hex 16)"
+        write_preset "$PDIR/$TARGET/profile.conf" "$(default_db_preset)" "$NEW_SSAID" "$NEW_SOC" "$NEW_BOOT" 1 1 1
+        local PROFS="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf")"
+        printf 'ACTIVE=%s\nPROFILES=%s,%s\n' "$ACT" "$PROFS" "$TARGET" > "$PDIR/meta.conf"
+    fi
+
+    if [ "$ACT" != "$TARGET" ]; then
+        cmd_switch "$PKG" "$TARGET" >/dev/null 2>&1 || true
+        ACT="$TARGET"
+    fi
+
+    am force-stop "$PKG" >/dev/null 2>&1
+    airplane_on
+    local APP_CTX
+    APP_CTX="$(get_app_selinux_ctx "$PKG" "$UID_NUM")"
+    save_app_selinux_ctx "$PKG" "$APP_CTX"
+
+    local STAGE="/data/local/tmp/stealth_rst_$$"
+    rm -rf "$STAGE"
+    mkdir -p "$STAGE"
+    tar -xzf "$TAR_PATH" -C "$STAGE" 2>/dev/null || {
+        rm -rf "$STAGE"
+        airplane_off
+        echo "ERR:Failed to extract tar.gz archive"
+        exit 1
+    }
+
+    if [ -f "$STAGE/backup_meta.conf" ] || [ -d "$STAGE/data" ] && [ ! -d "$STAGE/data/user/0/$PKG" ] && [ ! -d "$STAGE/data/data/$PKG" ]; then
+        # Legacy stealth_v1 format
+        if [ -f "$STAGE/profile.conf" ]; then
+            cp -f "$STAGE/profile.conf" "$PDIR/$TARGET/profile.conf"
+            chmod 644 "$PDIR/$TARGET/profile.conf"
+        fi
+        if [ -d "$STAGE/data" ]; then
+            rm -rf "/data/data/$PKG"
+            mv "$STAGE/data" "/data/data/$PKG"
+        else
+            mkdir -p "/data/data/$PKG/cache" "/data/data/$PKG/code_cache" "/data/data/$PKG/files" "/data/data/$PKG/shared_prefs"
+        fi
+        if [ -d "$STAGE/user_de" ]; then
+            rm -rf "/data/user_de/0/$PKG"
+            mv "$STAGE/user_de" "/data/user_de/0/$PKG"
+        fi
+        if [ -d "$STAGE/ext_data" ]; then
+            rm -rf "/sdcard/Android/data/$PKG"
+            mkdir -p "/sdcard/Android/data"
+            mv "$STAGE/ext_data" "/sdcard/Android/data/$PKG"
+            restorecon -R "/sdcard/Android/data/$PKG" >/dev/null 2>&1
+        fi
+        if [ -d "$STAGE/keystore" ] && [ -d "$KEYSTORE_DIR" ]; then
+            rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+            for kf in "$STAGE/keystore/"*; do
+                [ -f "$kf" ] || continue
+                local KBN="$(basename "$kf")"
+                local KSUF="${KBN#*_}"
+                [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
+                cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
+            done
+            chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+            chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+            restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+        fi
+        if [ -d "$STAGE/sdcard_hidden" ]; then
+            (cd "$STAGE/sdcard_hidden" && find . -mindepth 1 -maxdepth 3 | while read -r item; do
+                local clean="${item#./}"
+                if [ -f "$STAGE/sdcard_hidden/$clean" ]; then
+                    mkdir -p "/sdcard/$(dirname "$clean")"
+                    cp -f "$STAGE/sdcard_hidden/$clean" "/sdcard/$clean" 2>/dev/null
+                fi
+            done)
+        fi
+    else
+        # KuySpoof-compatible data/user/0/<pkg>/... (with optional .stealth_backup/ & filessaid.tar.gz)
+        local SRC_DATA="$STAGE"
+        if [ -d "$STAGE/data/user/0/$PKG" ]; then
+            SRC_DATA="$STAGE/data/user/0/$PKG"
+        elif [ -d "$STAGE/data/data/$PKG" ]; then
+            SRC_DATA="$STAGE/data/data/$PKG"
+        fi
+        rm -rf "/data/data/$PKG"
+        mkdir -p "/data/data/$PKG"
+        cp -rf "$SRC_DATA"/* "/data/data/$PKG/" 2>/dev/null
+        cp -rf "$SRC_DATA"/.[!.]* "/data/data/$PKG/" 2>/dev/null
+
+        local SB="/data/data/$PKG/.stealth_backup"
+        if [ -d "$SB" ]; then
+            if [ -f "$SB/profile.conf" ]; then
+                cp -f "$SB/profile.conf" "$PDIR/$TARGET/profile.conf"
+                chmod 644 "$PDIR/$TARGET/profile.conf"
+            fi
+            if [ -d "$SB/user_de" ]; then
+                rm -rf "/data/user_de/0/$PKG"
+                mv "$SB/user_de" "/data/user_de/0/$PKG"
+            fi
+            if [ -d "$SB/ext_data" ]; then
+                rm -rf "/sdcard/Android/data/$PKG"
+                mkdir -p "/sdcard/Android/data"
+                mv "$SB/ext_data" "/sdcard/Android/data/$PKG"
+                restorecon -R "/sdcard/Android/data/$PKG" >/dev/null 2>&1
+            fi
+            if [ -d "$SB/keystore" ] && [ -d "$KEYSTORE_DIR" ]; then
+                rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                for kf in "$SB/keystore/"*; do
+                    [ -f "$kf" ] || continue
+                    local KBN="$(basename "$kf")"
+                    local KSUF="${KBN#*_}"
+                    [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
+                    cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
+                done
+                chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+            fi
+            if [ -d "$SB/sdcard_hidden" ]; then
+                (cd "$SB/sdcard_hidden" && find . -mindepth 1 -maxdepth 3 | while read -r item; do
+                    local clean="${item#./}"
+                    if [ -f "$SB/sdcard_hidden/$clean" ]; then
+                        mkdir -p "/sdcard/$(dirname "$clean")"
+                        cp -f "$SB/sdcard_hidden/$clean" "/sdcard/$clean" 2>/dev/null
+                    fi
+                done)
+            fi
+            rm -rf "$SB" 2>/dev/null
+        elif [ -f "/data/data/$PKG/filessaid.tar.gz" ] || [ -f "${TAR_PATH%.tar.gz}.json" ]; then
+            local KUY_JF="${TAR_PATH%.tar.gz}.json"
+            if [ -f "/data/data/$PKG/filessaid.tar.gz" ]; then
+                local SSAID_TMP="$STAGE/ssaid_tmp"
+                mkdir -p "$SSAID_TMP"
+                tar -xzf "/data/data/$PKG/filessaid.tar.gz" -C "$SSAID_TMP" 2>/dev/null || true
+                local XML_BK="$(find "$SSAID_TMP" -name 'settings_ssaid.xml' 2>/dev/null | head -n 1)"
+                if [ -f "$XML_BK" ]; then
+                    local KUY_SSAID="$(sed -n "s/.*package=\"$PKG\"[^>]*value=\"\([^\"]*\)\".*/\1/p" "$XML_BK" | head -n 1)"
+                    if [ -n "$KUY_SSAID" ] && [ -f "$PDIR/$TARGET/profile.conf" ]; then
+                        sed -i "s/^SSAID=.*/SSAID=$KUY_SSAID/" "$PDIR/$TARGET/profile.conf"
+                    fi
+                fi
+            fi
+            if [ -f "$KUY_JF" ] && [ -f "$PDIR/$TARGET/profile.conf" ]; then
+                local J_MODEL J_BRAND J_BOARD J_FP J_AID J_SOC
+                J_MODEL="$(sed -n 's/^[[:space:]]*"MODEL"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                J_BRAND="$(sed -n 's/^[[:space:]]*"BRAND"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                J_BOARD="$(sed -n 's/^[[:space:]]*"BOARD"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                J_FP="$(sed -n 's/^[[:space:]]*"FINGERPRINT"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                J_AID="$(sed -n 's/^[[:space:]]*"ANDROIDID"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                J_SOC="$(sed -n 's/^[[:space:]]*"SOC_SERIAL"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$KUY_JF" | head -n 1)"
+                [ -n "$J_MODEL" ] && sed -i "s|^MODEL=.*|MODEL=$J_MODEL|" "$PDIR/$TARGET/profile.conf"
+                [ -n "$J_BRAND" ] && sed -i "s|^BRAND=.*|BRAND=$J_BRAND|; s|^MANUFACTURER=.*|MANUFACTURER=$J_BRAND|" "$PDIR/$TARGET/profile.conf"
+                [ -n "$J_BOARD" ] && sed -i "s|^BOARD=.*|BOARD=$J_BOARD|; s|^DEVICE=.*|DEVICE=$J_BOARD|; s|^PRODUCT=.*|PRODUCT=$J_BOARD|" "$PDIR/$TARGET/profile.conf"
+                [ -n "$J_FP" ] && sed -i "s|^FINGERPRINT=.*|FINGERPRINT=$J_FP|" "$PDIR/$TARGET/profile.conf"
+                [ -n "$J_AID" ] && sed -i "s|^SSAID=.*|SSAID=$J_AID|" "$PDIR/$TARGET/profile.conf"
+                [ -n "$J_SOC" ] && sed -i "s|^SOC_SERIAL=.*|SOC_SERIAL=$J_SOC|" "$PDIR/$TARGET/profile.conf"
+            fi
+        fi
+        rm -f "/data/data/$PKG/filessaid.tar.gz" "/data/data/$PKG/fileprop.tar.gz" 2>/dev/null
+    fi
+
+    rm -rf "$STAGE"
+
+    mkdir -p "/data/data/$PKG/cache" "/data/data/$PKG/code_cache" "/data/user_de/0/$PKG/cache" "/data/user_de/0/$PKG/code_cache"
+    chmod 700 "/data/data/$PKG" "/data/user_de/0/$PKG" 2>/dev/null
+    chown -R "$UID_NUM:$UID_NUM" "/data/data/$PKG" "/data/user_de/0/$PKG" 2>/dev/null
+    apply_dir_ctx "/data/data/$PKG" "$APP_CTX"
+    apply_dir_ctx "/data/user_de/0/$PKG" "$APP_CTX"
+    fix_app_lib_symlink "$PKG" "$UID_NUM" "/data/data/$PKG"
+    is_valid_app_ctx "$APP_CTX" && [ -L "/data/data/$PKG/lib" ] && chcon -h "$APP_CTX" "/data/data/$PKG/lib" >/dev/null 2>&1
+
+    # Auto-grant requested runtime permissions (KuySpoof restore ritual)
+    dumpsys package "$PKG" 2>/dev/null | grep -A 80 "requested permissions:" | grep -oE 'android\.permission\.[A-Z_]+' | sort -u | while read -r perm; do
+        pm grant "$PKG" "$perm" >/dev/null 2>&1
+    done
+
+    clean_sdcard_scan_bait
+    harden_app_perms_and_stealth "$PKG"
+    publish_profile "$PKG" "$TARGET"
+    airplane_off
+    echo "RESTORE_OK:$PKG:$TARGET:$(basename "$TAR_PATH")"
+}
+
+cmd_delete_backup() {
+    local TAR_PATH="$1"
+    [ -n "$TAR_PATH" ] || { echo "ERR:Missing archive path"; exit 1; }
+    case "$TAR_PATH" in
+        /sdcard/StealthBackups/*.tar.gz|/sdcard/KuySpoof/*.tar.gz)
+            rm -f "$TAR_PATH" "${TAR_PATH%.tar.gz}.json" 2>/dev/null
+            echo "BACKUP_DELETED:$(basename "$TAR_PATH")"
+            ;;
+        *)
+            echo "ERR:Refusing to delete file outside backup directories"
+            exit 1
+            ;;
+    esac
+}
+
+cmd_sync_all() {
+    [ -e /proc/net/unix ] && chmod 440 /proc/net/unix 2>/dev/null
+    clean_sdcard_scan_bait
+    for d in "$STORE"/*; do
+        [ -d "$d" ] || continue
+        PKG="$(basename "$d")"
+        ACT="$(sed -n 's/^ACTIVE=//p' "$d/meta.conf" 2>/dev/null)"
+        [ -n "$ACT" ] && publish_profile "$PKG" "$ACT"
+    done
+    sync_kernel_stealth_lists
+    echo "SYNC_ALL_OK"
+}
+
+case "$1" in
+    create)        cmd_create "$2" "$3" "$4" "$5" ;;
+    switch)        cmd_switch "$2" "$3" ;;
+    delete)        cmd_delete "$2" "$3" ;;
+    set-preset)    cmd_set_preset "$2" "$3" ;;
+    set-flag)      cmd_set_flag "$2" "$3" "$4" ;;
+    regen-ids)     cmd_regen_ids "$2" ;;
+    status)        cmd_status "$2" ;;
+    cleanup)       cmd_cleanup "$2" ;;
+    backup-tar)      cmd_backup_tar "$2" "$3" "$4" "$5" "$6" "$7" ;;
+    list-backups)    cmd_list_backups "$2" ;;
+    set-backup-meta) cmd_set_backup_meta "$2" "$3" "$4" "$5" ;;
+    restore-tar)     cmd_restore_tar "$2" "$3" "$4" ;;
+    delete-backup) cmd_delete_backup "$2" ;;
+    list-summary)  cmd_list_summary ;;
+    sync-all)      cmd_sync_all ;;
+    sync-kernel)   sync_kernel_stealth_lists; echo "SYNC_KERNEL_OK" ;;
+    *)             echo "ERR:Unknown command '$1'" >&2; exit 1 ;;
+esac

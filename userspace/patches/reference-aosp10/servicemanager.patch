@@ -1,0 +1,23 @@
+diff --git a/cmds/servicemanager/service_manager.c b/cmds/servicemanager/service_manager.c
+index ec3fac5..0f50a46 100644
+--- a/cmds/servicemanager/service_manager.c
++++ b/cmds/servicemanager/service_manager.c
+@@ -340,11 +340,17 @@ int svcmgr_handler(struct binder_state *bs,
+                     txn->sender_euid);
+             return -1;
+         }
++        int hide_custom_svcs = (multiuser_get_app_id(txn->sender_euid) >= AID_APP);
+         si = svclist;
+         // walk through the list of services n times skipping services that
+-        // do not support the requested priority
++        // do not support the requested priority (and Lineage services for user apps)
+         while (si) {
+             if (si->dumpsys_priority & req_dumpsys_priority) {
++                if (hide_custom_svcs && si->len >= 7 &&
++                    strncmp(str8(si->name, si->len), "lineage", 7) == 0) {
++                    si = si->next;
++                    continue;
++                }
+                 if (n == 0) break;
+                 n--;
+             }

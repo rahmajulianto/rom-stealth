@@ -1,0 +1,724 @@
+package android.app;
+
+import android.accounts.Account;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageParser;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
+import android.os.Build;
+import android.os.Process;
+import android.text.TextUtils;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** @hide */
+public final class StealthProfileHook {
+    public static final String BLOCK_PATH = "__STEALTH_BLOCK__";
+
+    private static volatile boolean sLoaded = false;
+    private static volatile boolean sEnrolled = false;
+    private static volatile boolean sStock = true;
+    private static volatile boolean sHideApplist = false;
+    private static volatile String sSsaid = null;
+    private static volatile String sSerial = null;
+    private static volatile String sActivePkg = null;
+    private static volatile String sSpoofBuildPropPath = null;
+    private static volatile String sImei0 = null;
+    private static volatile String sImei1 = null;
+    private static volatile String sSimSerial = null;
+    private static volatile String sSubscriberId = null;
+    private static final Map<String, String> sProps = new HashMap<>();
+
+    private static native int nativeApplyConfig(String confPath);
+
+    private StealthProfileHook() {}
+
+    public static boolean isEnrolled() {
+        return sEnrolled;
+    }
+
+    public static boolean isSpoofed() {
+        return sEnrolled && !sStock;
+    }
+
+    public static String getActiveSsaid() {
+        return sEnrolled ? sSsaid : null;
+    }
+
+    public static String getSpoofedSerial() {
+        return (sEnrolled && !sStock && !TextUtils.isEmpty(sSerial)) ? sSerial : null;
+    }
+
+    public static String getSpoofedImei(int slotIndex) {
+        if (!sEnrolled || sStock) return null;
+        return (slotIndex == 1 && sImei1 != null) ? sImei1 : sImei0;
+    }
+
+    public static String getSpoofedSimSerial() {
+        return (sEnrolled && !sStock) ? sSimSerial : null;
+    }
+
+    public static String getSpoofedSubscriberId() {
+        return (sEnrolled && !sStock) ? sSubscriberId : null;
+    }
+
+    public static String resolveStealthPath(String path) {
+        if (!sEnrolled || path == null || path.isEmpty() ||
+                Process.myUid() < Process.FIRST_APPLICATION_UID) {
+            return null;
+        }
+        if (path.equals("/system/addon.d") || path.startsWith("/system/addon.d/") ||
+                path.startsWith("/data/adb") ||
+                path.equals("/sbin/su") || path.equals("/system/bin/su") ||
+                path.equals("/system/xbin/su") || path.equals("/vendor/bin/su") ||
+                path.equals("/odm/bin/su") || path.equals("/su/bin/su")) {
+            return BLOCK_PATH;
+        }
+        if (!sStock && sSpoofBuildPropPath != null) {
+            if (path.equals("/system/build.prop") ||
+                    path.equals("/vendor/build.prop") ||
+                    path.equals("/product/build.prop") ||
+                    path.equals("/system_ext/build.prop") ||
+                    path.equals("/odm/build.prop") ||
+                    path.equals("/default.prop")) {
+                return sSpoofBuildPropPath;
+            }
+        }
+        return null;
+    }
+
+    public static String filterSettingForCallingUid(String name, String value) {
+        if (!sEnrolled || Process.myUid() < Process.FIRST_APPLICATION_UID || name == null) {
+            return value;
+        }
+        if ("android_id".equals(name) && sSsaid != null && !sSsaid.isEmpty()) {
+            return sSsaid;
+        }
+        if ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
+            "development_settings_enabled".equals(name) || "mock_location".equals(name) ||
+            "stay_on_while_plugged_in".equals(name) || "wait_for_debugger".equals(name) ||
+            "usb_mass_storage_enabled".equals(name)) {
+            return "0";
+        }
+        return value;
+    }
+
+    public static String filterSystemProperty(String key, String orig) {
+        if (!sEnrolled || Process.myUid() < Process.FIRST_APPLICATION_UID || key == null) {
+            return orig;
+        }
+        String ov;
+        synchronized (sProps) {
+            ov = sProps.get(key);
+        }
+        if (ov != null) {
+            return ov;
+        }
+        if (key.startsWith("ro.nad.") || key.startsWith("ro.lineage.") ||
+                key.startsWith("persist.sys.du.") || "init.svc.sys_cfg_sync".equals(key)) {
+            return "";
+        }
+        if (!sStock && (key.startsWith("ro.ril.miui.") || key.startsWith("ro.miui.") ||
+                key.startsWith("persist.sys.miui.") || key.startsWith("ro.vendor.miui."))) {
+            return "";
+        }
+        if ("sys.usb.ffs.ready".equals(key)) {
+            return "0";
+        }
+        if ("ro.debuggable".equals(key) || "service.adb.root".equals(key)) {
+            return "0";
+        }
+        if ("ro.secure".equals(key)) {
+            return "1";
+        }
+        if ("init.svc.adbd".equals(key)) {
+            return "stopped";
+        }
+        if ("persist.sys.usb.config".equals(key) || "sys.usb.config".equals(key) ||
+            "sys.usb.state".equals(key)) {
+            return "mtp";
+        }
+        if ("ro.build.tags".equals(key)) {
+            return "release-keys";
+        }
+        if ("ro.build.type".equals(key)) {
+            return "user";
+        }
+        return orig;
+    }
+
+    public static Account[] filterAccounts(Account[] orig) {
+        if (!sEnrolled || orig == null || orig.length == 0 || sStock || !sHideApplist) {
+            return orig;
+        }
+        List<Account> out = new ArrayList<>(orig.length);
+        for (Account a : orig) {
+            if (a != null && a.type != null &&
+                (a.type.contains("zhiliaoapp") || a.type.contains("bytedance"))) {
+                continue;
+            }
+            out.add(a);
+        }
+        return out.toArray(new Account[0]);
+    }
+
+    private static volatile String sCachedSignerOem = null;
+    private static volatile Signature sCachedPlatformSig = null;
+
+    private static byte[] derLen(int len) {
+        if (len < 128) return new byte[] { (byte) len };
+        if (len < 256) return new byte[] { (byte) 0x81, (byte) len };
+        return new byte[] { (byte) 0x82, (byte) ((len >> 8) & 0xFF), (byte) (len & 0xFF) };
+    }
+
+    private static byte[] derTlv(int tag, byte[] content) {
+        byte[] lb = derLen(content.length);
+        byte[] out = new byte[1 + lb.length + content.length];
+        out[0] = (byte) tag;
+        System.arraycopy(lb, 0, out, 1, lb.length);
+        System.arraycopy(content, 0, out, 1 + lb.length, content.length);
+        return out;
+    }
+
+    private static byte[] derConcat(byte[]... parts) {
+        int total = 0;
+        for (byte[] p : parts) total += p.length;
+        byte[] out = new byte[total];
+        int pos = 0;
+        for (byte[] p : parts) {
+            System.arraycopy(p, 0, out, pos, p.length);
+            pos += p.length;
+        }
+        return out;
+    }
+
+    private static byte[] derRdn(byte[] oidBytes, String val) {
+        byte[] vb = val.getBytes(StandardCharsets.UTF_8);
+        byte[] attr = derTlv(0x30, derConcat(derTlv(0x06, oidBytes), derTlv(0x0C, vb)));
+        return derTlv(0x31, attr);
+    }
+
+    private static byte[] derUtcTime(String yyMMddHHmmssZ) {
+        return derTlv(0x17, yyMMddHHmmssZ.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static Signature buildOemPlatformSignature(String manufacturer) {
+        String m = (manufacturer == null) ? "" : manufacturer.trim();
+        String ml = m.toLowerCase(java.util.Locale.US);
+        String c = "US", st = "California", l = "Mountain View", o = "Google LLC", ou = "Android", cn = "Android";
+        if (ml.isEmpty() || ml.contains("xiaomi") || ml.contains("redmi") || ml.contains("poco")) {
+            c = "CN"; st = "Beijing"; l = "Beijing"; o = "Xiaomi Inc."; ou = "MIUI"; cn = "MIUI";
+        } else if (ml.contains("oppo")) {
+            c = "CN"; st = "Guangdong"; l = "Shenzhen"; o = "OPPO"; ou = "ColorOS"; cn = "OPPO";
+        } else if (ml.contains("realme")) {
+            c = "CN"; st = "Guangdong"; l = "Shenzhen"; o = "realme"; ou = "realme"; cn = "realme";
+        } else if (ml.contains("oneplus")) {
+            c = "CN"; st = "Guangdong"; l = "Shenzhen"; o = "OnePlus"; ou = "OnePlus"; cn = "OnePlus";
+        } else if (ml.contains("samsung")) {
+            c = "KR"; st = "Gyeonggi-do"; l = "Suwon"; o = "Samsung Electronics Co., Ltd."; ou = "Samsung Mobile"; cn = "Samsung";
+        } else if (ml.contains("vivo") || ml.contains("iqoo")) {
+            c = "CN"; st = "Guangdong"; l = "Dongguan"; o = "vivo Mobile Communication Co., Ltd."; ou = "vivo"; cn = "vivo";
+        } else if (ml.contains("huawei") || ml.contains("honor")) {
+            c = "CN"; st = "Guangdong"; l = "Shenzhen"; o = "Huawei Technologies Co., Ltd."; ou = "Android"; cn = "Huawei";
+        } else if (ml.contains("sony")) {
+            c = "JP"; st = "Tokyo"; l = "Tokyo"; o = "Sony Mobile Communications Inc."; ou = "Android"; cn = "Sony";
+        } else if (ml.contains("motorola")) {
+            c = "US"; st = "Illinois"; l = "Chicago"; o = "Motorola Mobility LLC"; ou = "Android"; cn = "Motorola";
+        } else if (ml.contains("asus")) {
+            c = "TW"; st = "Taipei"; l = "Taipei"; o = "ASUSTeK Computer Inc."; ou = "Android"; cn = "ASUS";
+        } else if (ml.contains("google")) {
+            c = "US"; st = "California"; l = "Mountain View"; o = "Google LLC"; ou = "Android"; cn = "Android";
+        } else {
+            c = "US"; st = "California"; l = "San Jose"; o = m; ou = m; cn = m;
+        }
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("EC");
+            kpg.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            java.security.KeyPair kp = kpg.generateKeyPair();
+            byte[] spki = kp.getPublic().getEncoded();
+
+            // SHA256withECDSA OID: 1.2.840.10045.4.3.2
+            byte[] sigAlg = derTlv(0x30, derTlv(0x06, new byte[] {
+                0x2A, (byte) 0x86, 0x48, (byte) 0xCE, 0x3D, 0x04, 0x03, 0x02
+            }));
+            byte[] version = derTlv(0xA0, derTlv(0x02, new byte[] { 0x02 })); // v3
+            int h = (o + "|" + cn).hashCode() & 0x7FFFFFFF;
+            byte[] serial = derTlv(0x02, new byte[] {
+                0x01, (byte) ((h >> 24) & 0x7F), (byte) ((h >> 16) & 0xFF),
+                (byte) ((h >> 8) & 0xFF), (byte) (h & 0xFF)
+            });
+            byte[] name = derTlv(0x30, derConcat(
+                derRdn(new byte[] { 0x55, 0x04, 0x06 }, c),   // C
+                derRdn(new byte[] { 0x55, 0x04, 0x08 }, st),  // ST
+                derRdn(new byte[] { 0x55, 0x04, 0x07 }, l),   // L
+                derRdn(new byte[] { 0x55, 0x04, 0x0A }, o),   // O
+                derRdn(new byte[] { 0x55, 0x04, 0x0B }, ou),  // OU
+                derRdn(new byte[] { 0x55, 0x04, 0x03 }, cn)   // CN
+            ));
+            byte[] validity = derTlv(0x30, derConcat(
+                derUtcTime("180101000000Z"),
+                derUtcTime("451231235959Z")
+            ));
+            byte[] tbs = derTlv(0x30, derConcat(version, serial, sigAlg, name, validity, name, spki));
+
+            java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+            signer.initSign(kp.getPrivate());
+            signer.update(tbs);
+            byte[] rawSig = signer.sign();
+            byte[] sigBits = new byte[1 + rawSig.length];
+            sigBits[0] = 0x00;
+            System.arraycopy(rawSig, 0, sigBits, 1, rawSig.length);
+
+            byte[] certDer = derTlv(0x30, derConcat(tbs, sigAlg, derTlv(0x03, sigBits)));
+            return new Signature(certDer);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Signature getCoherentPlatformSignature() {
+        String oem = !TextUtils.isEmpty(Build.MANUFACTURER) ? Build.MANUFACTURER : Build.BRAND;
+        if (TextUtils.isEmpty(oem)) oem = "Xiaomi";
+        Signature cached = sCachedPlatformSig;
+        if (cached != null && oem.equals(sCachedSignerOem)) {
+            return cached;
+        }
+        Signature built = buildOemPlatformSignature(oem);
+        if (built != null) {
+            sCachedSignerOem = oem;
+            sCachedPlatformSig = built;
+        }
+        return built;
+    }
+
+    public static void filterPackageInfo(String pkg, PackageInfo pi) {
+        if (pi == null || pkg == null ||
+                Process.myUid() < Process.FIRST_APPLICATION_UID) {
+            return;
+        }
+        // Always present an OEM-coherent X.509 signer on the "android" platform package
+        // so user apps see Xiaomi Inc. on stock ROM and the claimed OEM in Stealth Mode
+        // instead of the custom ROM build-key DN.
+        if ("android".equals(pkg) && (pi.signatures != null || pi.signingInfo != null)) {
+            Signature oemSig = getCoherentPlatformSignature();
+            if (oemSig != null) {
+                if (pi.signatures != null && pi.signatures.length > 0) {
+                    pi.signatures = new Signature[] { oemSig };
+                }
+                if (pi.signingInfo != null) {
+                    try {
+                        pi.signingInfo = new SigningInfo(new PackageParser.SigningDetails(
+                                new Signature[] { oemSig },
+                                PackageParser.SigningDetails.SignatureSchemeVersion.SIGNING_BLOCK_V2));
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        if (!sEnrolled) {
+            return;
+        }
+        if (sHideApplist && !pkg.equals(sActivePkg) &&
+            (pkg.contains("stealthprofiles") || pkg.contains("magisk") ||
+             pkg.contains("resukisu") || pkg.contains("bakasu") ||
+             pkg.contains("lsposed") || pkg.contains("xposed"))) {
+            pi.packageName = "com.android.hidden";
+        }
+    }
+
+    private static void setBuildField(Class<?> cls, String name, Object val) {
+        if (val == null) return;
+        try {
+            Field f = cls.getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(null, val);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void putProp(String k, String v) {
+        if (!TextUtils.isEmpty(k) && !TextUtils.isEmpty(v)) {
+            sProps.put(k, v);
+        }
+    }
+
+    private static long computeDeterministicBuildUtc(String fp, String rel) {
+        int h = 0x811c9dc5;
+        if (fp != null) {
+            for (int i = 0; i < fp.length(); i++) {
+                h ^= (fp.charAt(i) & 0xff);
+                h *= 0x01000193;
+            }
+        }
+        long uh = h & 0xffffffffL;
+        int major = 10;
+        if (!TextUtils.isEmpty(rel)) {
+            int dot = rel.indexOf('.');
+            String majStr = (dot > 0) ? rel.substring(0, dot) : rel;
+            try {
+                major = Integer.parseInt(majStr);
+            } catch (Throwable ignored) {}
+        }
+        long base;
+        if (major >= 14) base = 1704067200L;
+        else if (major == 13) base = 1672531200L;
+        else if (major == 12) base = 1640995200L;
+        else if (major == 11) base = 1609459200L;
+        else if (major == 10) base = 1577836800L;
+        else if (major == 9) base = 1546300800L;
+        else if (major == 8) base = 1514764800L;
+        else base = 1483228800L;
+        return base + (uh % 15552000L);
+    }
+
+    private static String computeBrandHost(String brandLow) {
+        if ("samsung".equals(brandLow)) return "SWDG4612";
+        if ("google".equals(brandLow)) return "abfarm-us-west1-c-0042";
+        if ("xiaomi".equals(brandLow) || "redmi".equals(brandLow) || "poco".equals(brandLow)) {
+            return "c3-miui-ota-bd12.bj";
+        }
+        if ("oppo".equals(brandLow) || "realme".equals(brandLow) || "oneplus".equals(brandLow)) {
+            return "dg02-pool03-kvm48";
+        }
+        if ("vivo".equals(brandLow) || "iqoo".equals(brandLow)) return "compiler-bj-04";
+        if ("huawei".equals(brandLow) || "honor".equals(brandLow)) return "cn-central-hcd-2a-18";
+        return "android-build-01";
+    }
+
+    private static String computeTacForBrand(String brandLow) {
+        if ("samsung".equals(brandLow)) return "35412811";
+        if ("google".equals(brandLow)) return "35847631";
+        if ("oppo".equals(brandLow) || "realme".equals(brandLow) || "oneplus".equals(brandLow)) {
+            return "86521905";
+        }
+        if ("vivo".equals(brandLow) || "iqoo".equals(brandLow)) return "86481205";
+        if ("huawei".equals(brandLow) || "honor".equals(brandLow)) return "86319404";
+        return "86741204";
+    }
+
+    private static String buildLuhnImei(String tac8, String seed, int salt) {
+        int h = 0x811c9dc5 ^ (salt * 0x9e3779b9);
+        if (seed != null) {
+            for (int i = 0; i < seed.length(); i++) {
+                h ^= (seed.charAt(i) & 0xff);
+                h *= 0x01000193;
+            }
+        }
+        long uh = h & 0xffffffffL;
+        int snr = (int) (uh % 1000000L);
+        String body14 = tac8 + String.format(java.util.Locale.US, "%06d", snr);
+        int sum = 0;
+        for (int i = 0; i < 14; i++) {
+            int d = body14.charAt(i) - '0';
+            if ((i & 1) == 1) {
+                d *= 2;
+                if (d > 9) d -= 9;
+            }
+            sum += d;
+        }
+        int check = (10 - (sum % 10)) % 10;
+        return body14 + check;
+    }
+
+    private static String buildNumericId(String prefix, int totalLen, String seed, int salt) {
+        StringBuilder sb = new StringBuilder(totalLen);
+        sb.append(prefix);
+        int h = 0x811c9dc5 ^ (salt * 0x85ebca6b);
+        if (seed != null) {
+            for (int i = 0; i < seed.length(); i++) {
+                h ^= (seed.charAt(i) & 0xff);
+                h *= 0x01000193;
+            }
+        }
+        while (sb.length() < totalLen) {
+            h ^= (h >>> 13);
+            h *= 0x5bd1e995;
+            sb.append(Math.abs(h % 10));
+        }
+        return sb.substring(0, totalLen);
+    }
+
+    private static void writeFallbackSpoofBuildProp(String confPath) {
+        try {
+            int sl = confPath.lastIndexOf('/');
+            if (sl <= 0) return;
+            String outPath = confPath.substring(0, sl + 1) + ".stealth_sprop";
+            StringBuilder sb = new StringBuilder(4096);
+            synchronized (sProps) {
+                for (Map.Entry<String, String> e : sProps.entrySet()) {
+                    sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+                }
+            }
+            try (FileOutputStream fos = new FileOutputStream(outPath)) {
+                fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            sSpoofBuildPropPath = outPath;
+        } catch (Throwable ignored) {}
+    }
+
+    public static void applyForPackage(String packageName) {
+        if (sLoaded || TextUtils.isEmpty(packageName) ||
+            Process.myUid() < Process.FIRST_APPLICATION_UID) {
+            return;
+        }
+        sLoaded = true;
+        sActivePkg = packageName;
+        String confPath = "/data/data/" + packageName + "/.stealth_profile.conf";
+        File cf = new File(confPath);
+        if (!cf.exists() || !cf.canRead()) {
+            return;
+        }
+        Map<String, String> map = new HashMap<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(cf))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                int eq = line.indexOf('=');
+                if (eq > 0) {
+                    map.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+
+        sEnrolled = true;
+        String preset = map.get("PRESET");
+        sStock = "stock".equals(preset);
+        sHideApplist = "1".equals(map.get("HIDE_APPS")) || "1".equals(map.get("HIDE_APPLIST"));
+        if (!TextUtils.isEmpty(map.get("SSAID"))) {
+            sSsaid = map.get("SSAID");
+        }
+
+        if (!"0".equals(map.get("DEEP_NATIVE"))) {
+            try {
+                System.loadLibrary("android_prop_compat");
+                nativeApplyConfig(confPath);
+            } catch (Throwable ignored) {}
+        }
+
+        if (sStock) {
+            return;
+        }
+
+        String brand = map.get("BRAND");
+        String mfg = map.get("MANUFACTURER");
+        String model = map.get("MODEL");
+        String device = map.get("DEVICE");
+        String prod = map.get("PRODUCT");
+        String board = map.get("BOARD");
+        String platform = map.get("PLATFORM");
+        String hardware = map.get("HARDWARE");
+        String fp = map.get("FINGERPRINT");
+        String serial = map.get("SERIAL");
+
+        String bLow = (brand != null) ? brand.toLowerCase(java.util.Locale.US) : "";
+        String idSeed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (serial != null ? serial : packageName);
+        String tac = computeTacForBrand(bLow);
+        sImei0 = buildLuhnImei(tac, idSeed, 1);
+        sImei1 = buildLuhnImei(tac, idSeed, 2);
+        sSimSerial = buildNumericId("896210", 19, idSeed, 3);
+        sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
+
+        synchronized (sProps) {
+            if (!TextUtils.isEmpty(brand)) {
+                setBuildField(Build.class, "BRAND", brand);
+                putProp("ro.product.brand", brand);
+                putProp("ro.product.system.brand", brand);
+                putProp("ro.product.vendor.brand", brand);
+                putProp("ro.product.odm.brand", brand);
+                putProp("ro.product.product.brand", brand);
+                putProp("ro.product.system_ext.brand", brand);
+                String bUser = "android-build";
+                if ("samsung".equals(bLow)) {
+                    bUser = "dpi";
+                    putProp("ro.boot.warranty_bit", "0");
+                    putProp("ro.warranty_bit", "0");
+                } else if ("xiaomi".equals(bLow) || "redmi".equals(bLow) || "poco".equals(bLow)) {
+                    bUser = "builder";
+                } else if ("oppo".equals(bLow) || "realme".equals(bLow) || "oneplus".equals(bLow)) {
+                    bUser = "root";
+                }
+                setBuildField(Build.class, "USER", bUser);
+                putProp("ro.build.user", bUser);
+                String bHost = computeBrandHost(bLow);
+                setBuildField(Build.class, "HOST", bHost);
+                putProp("ro.build.host", bHost);
+                putProp("ro.system.build.host", bHost);
+                putProp("ro.vendor.build.host", bHost);
+                putProp("ro.product.build.host", bHost);
+                putProp("ro.odm.build.host", bHost);
+                putProp("ro.system_ext.build.host", bHost);
+                putProp("ro.bootimage.build.host", bHost);
+                putProp("ro.com.google.clientidbase", "android-" + bLow);
+            }
+            if (!TextUtils.isEmpty(mfg)) {
+                setBuildField(Build.class, "MANUFACTURER", mfg);
+                putProp("ro.product.manufacturer", mfg);
+                putProp("ro.product.system.manufacturer", mfg);
+                putProp("ro.product.vendor.manufacturer", mfg);
+                putProp("ro.product.odm.manufacturer", mfg);
+                putProp("ro.product.product.manufacturer", mfg);
+                putProp("ro.product.system_ext.manufacturer", mfg);
+            }
+            if (!TextUtils.isEmpty(model)) {
+                setBuildField(Build.class, "MODEL", model);
+                putProp("ro.product.model", model);
+                putProp("ro.product.system.model", model);
+                putProp("ro.product.vendor.model", model);
+                putProp("ro.product.odm.model", model);
+                putProp("ro.product.product.model", model);
+                putProp("ro.product.system_ext.model", model);
+            }
+            if (!TextUtils.isEmpty(device)) {
+                setBuildField(Build.class, "DEVICE", device);
+                putProp("ro.product.device", device);
+                putProp("ro.product.system.device", device);
+                putProp("ro.product.vendor.device", device);
+                putProp("ro.product.odm.device", device);
+                putProp("ro.product.product.device", device);
+                putProp("ro.product.system_ext.device", device);
+                putProp("ro.build.product", device);
+                String bl = device + "-BL-202401";
+                setBuildField(Build.class, "BOOTLOADER", bl);
+                putProp("ro.bootloader", bl);
+                putProp("ro.boot.bootloader", bl);
+            }
+            if (!TextUtils.isEmpty(prod)) {
+                setBuildField(Build.class, "PRODUCT", prod);
+                putProp("ro.product.name", prod);
+                putProp("ro.product.system.name", prod);
+                putProp("ro.product.vendor.name", prod);
+                putProp("ro.product.odm.name", prod);
+                putProp("ro.product.product.name", prod);
+                putProp("ro.product.system_ext.name", prod);
+            }
+            if (!TextUtils.isEmpty(board)) {
+                setBuildField(Build.class, "BOARD", board);
+                putProp("ro.product.board", board);
+            }
+            if (!TextUtils.isEmpty(platform)) {
+                putProp("ro.board.platform", platform);
+                if ("gs101".equals(platform)) {
+                    putProp("gsm.version.baseband", "g5123b-102855-230614-B-10339972");
+                } else if ("mt6877".equals(platform)) {
+                    putProp("gsm.version.baseband", "MOLY.NR15.R3.MP.V118.P12,MOLY.NR15.R3.MP.V118.P12");
+                } else if ("kirin990".equals(platform)) {
+                    putProp("gsm.version.baseband", "21C20B369S000C000,21C20B369S000C000");
+                } else {
+                    putProp("gsm.version.baseband", "MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1,MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1");
+                }
+            }
+            if (!TextUtils.isEmpty(hardware)) {
+                setBuildField(Build.class, "HARDWARE", hardware);
+                putProp("ro.hardware", hardware);
+                putProp("ro.boot.hardware", hardware);
+            }
+            if (!TextUtils.isEmpty(serial)) {
+                sSerial = serial;
+                setBuildField(Build.class, "SERIAL", serial);
+                putProp("ro.serialno", serial);
+                putProp("ro.boot.serialno", serial);
+            }
+            if (!TextUtils.isEmpty(fp)) {
+                setBuildField(Build.class, "FINGERPRINT", fp);
+                putProp("ro.build.fingerprint", fp);
+                putProp("ro.system.build.fingerprint", fp);
+                putProp("ro.vendor.build.fingerprint", fp);
+                putProp("ro.odm.build.fingerprint", fp);
+                putProp("ro.product.build.fingerprint", fp);
+                putProp("ro.system_ext.build.fingerprint", fp);
+                putProp("ro.bootimage.build.fingerprint", fp);
+                int c1 = fp.indexOf(':');
+                int c2 = fp.lastIndexOf(':');
+                String fpProd = prod;
+                int s0 = fp.indexOf('/');
+                if (s0 > 0 && c1 > s0) {
+                    int s0b = fp.indexOf('/', s0 + 1);
+                    if (s0b > s0 && s0b < c1) {
+                        fpProd = fp.substring(s0 + 1, s0b);
+                    }
+                }
+                String rel = null, bid = null, inc = null;
+                if (c1 > 0 && c2 > c1) {
+                    String mid = fp.substring(c1 + 1, c2);
+                    String[] parts = mid.split("/");
+                    if (parts.length >= 3) {
+                        rel = parts[0];
+                        bid = parts[1];
+                        inc = parts[2];
+                        setBuildField(Build.VERSION.class, "RELEASE", rel);
+                        setBuildField(Build.class, "ID", bid);
+                        setBuildField(Build.class, "DISPLAY", bid);
+                        setBuildField(Build.VERSION.class, "INCREMENTAL", inc);
+                        putProp("ro.build.version.release", rel);
+                        putProp("ro.system.build.version.release", rel);
+                        putProp("ro.vendor.build.version.release", rel);
+                        putProp("ro.product.build.version.release", rel);
+                        putProp("ro.build.id", bid);
+                        putProp("ro.build.display.id", bid);
+                        putProp("ro.system.build.id", bid);
+                        putProp("ro.vendor.build.id", bid);
+                        putProp("ro.product.build.id", bid);
+                        putProp("ro.build.version.incremental", inc);
+                        putProp("ro.system.build.version.incremental", inc);
+                        putProp("ro.vendor.build.version.incremental", inc);
+                        putProp("ro.product.build.version.incremental", inc);
+                    }
+                    String tail = fp.substring(c2 + 1);
+                    String btype = "user";
+                    String btags = "release-keys";
+                    int sl = tail.indexOf('/');
+                    if (sl > 0) {
+                        btype = tail.substring(0, sl);
+                        btags = tail.substring(sl + 1);
+                    }
+                    setBuildField(Build.class, "TYPE", btype);
+                    setBuildField(Build.class, "TAGS", btags);
+                    putProp("ro.build.type", btype);
+                    putProp("ro.system.build.type", btype);
+                    putProp("ro.vendor.build.type", btype);
+                    putProp("ro.build.tags", btags);
+                    putProp("ro.system.build.tags", btags);
+                    putProp("ro.vendor.build.tags", btags);
+                    if (!TextUtils.isEmpty(fpProd)) {
+                        String flavor = fpProd + "-" + btype;
+                        putProp("ro.build.flavor", flavor);
+                        if (rel != null && bid != null && inc != null) {
+                            putProp("ro.build.description", flavor + " " + rel + " " + bid + " " + inc + " " + btags);
+                        }
+                    }
+                }
+                long buildUtc = computeDeterministicBuildUtc(fp, rel);
+                String utcStr = Long.toString(buildUtc);
+                java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(
+                        "EEE MMM dd HH:mm:ss 'UTC' yyyy", java.util.Locale.US);
+                sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                String dateStr = sdf.format(new java.util.Date(buildUtc * 1000L));
+                setBuildField(Build.class, "TIME", Long.valueOf(buildUtc * 1000L));
+                putProp("ro.build.date", dateStr);
+                putProp("ro.system.build.date", dateStr);
+                putProp("ro.vendor.build.date", dateStr);
+                putProp("ro.product.build.date", dateStr);
+                putProp("ro.odm.build.date", dateStr);
+                putProp("ro.system_ext.build.date", dateStr);
+                putProp("ro.bootimage.build.date", dateStr);
+                putProp("ro.build.date.utc", utcStr);
+                putProp("ro.system.build.date.utc", utcStr);
+                putProp("ro.vendor.build.date.utc", utcStr);
+                putProp("ro.product.build.date.utc", utcStr);
+                putProp("ro.odm.build.date.utc", utcStr);
+                putProp("ro.system_ext.build.date.utc", utcStr);
+                putProp("ro.bootimage.build.date.utc", utcStr);
+            }
+            setBuildField(Build.class, "TYPE", "user");
+            setBuildField(Build.class, "TAGS", "release-keys");
+        }
+        writeFallbackSpoofBuildProp(confPath);
+    }
+}

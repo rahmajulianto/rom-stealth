@@ -1,0 +1,85 @@
+diff --git a/telephony/java/android/telephony/TelephonyManager.java b/telephony/java/android/telephony/TelephonyManager.java
+index 65581173..219513b6 100644
+--- a/telephony/java/android/telephony/TelephonyManager.java
++++ b/telephony/java/android/telephony/TelephonyManager.java
+@@ -1612,6 +1612,9 @@ public class TelephonyManager {
+     @SuppressAutoDoc // No support for device / profile owner or carrier privileges (b/72967236).
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     public String getDeviceId() {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return android.app.StealthProfileHook.getSpoofedImei(0);
++        }
+         try {
+             ITelephony telephony = getITelephony();
+             if (telephony == null)
+@@ -1655,6 +1658,9 @@ public class TelephonyManager {
+     @SuppressAutoDoc // No support for device / profile owner or carrier privileges (b/72967236).
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     public String getDeviceId(int slotIndex) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);
++        }
+         // FIXME this assumes phoneId == slotIndex
+         android.util.SeempLog.record_str(8, ""+slotIndex);
+         try {
+@@ -1715,6 +1721,9 @@ public class TelephonyManager {
+     @SuppressAutoDoc // No support for device / profile owner or carrier privileges (b/72967236).
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     public String getImei(int slotIndex) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);
++        }
+         ITelephony telephony = getITelephony();
+         if (telephony == null) return null;
+ 
+@@ -1744,6 +1753,10 @@ public class TelephonyManager {
+      */
+     @Nullable
+     public String getTypeAllocationCode(int slotIndex) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            String imei = android.app.StealthProfileHook.getSpoofedImei(slotIndex);
++            return (imei != null && imei.length() >= 8) ? imei.substring(0, 8) : null;
++        }
+         ITelephony telephony = getITelephony();
+         if (telephony == null) return null;
+ 
+@@ -1809,6 +1822,9 @@ public class TelephonyManager {
+     @SuppressAutoDoc // No support for device / profile owner or carrier privileges (b/72967236).
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     public String getMeid(int slotIndex) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return null;
++        }
+         ITelephony telephony = getITelephony();
+         if (telephony == null) return null;
+ 
+@@ -1838,6 +1854,9 @@ public class TelephonyManager {
+      */
+     @Nullable
+     public String getManufacturerCode(int slotIndex) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return null;
++        }
+         ITelephony telephony = getITelephony();
+         if (telephony == null) return null;
+ 
+@@ -3398,6 +3417,9 @@ public class TelephonyManager {
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     @UnsupportedAppUsage
+     public String getSimSerialNumber(int subId) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return android.app.StealthProfileHook.getSpoofedSimSerial();
++        }
+         android.util.SeempLog.record_str(388, ""+subId);
+         try {
+             IPhoneSubInfo info = getSubscriberInfo();
+@@ -3671,6 +3693,9 @@ public class TelephonyManager {
+     @RequiresPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
+     public String getSubscriberId(int subId) {
++        if (android.app.StealthProfileHook.isSpoofed()) {
++            return android.app.StealthProfileHook.getSpoofedSubscriberId();
++        }
+         android.util.SeempLog.record_str(389, ""+subId);
+         try {
+             IPhoneSubInfo info = getSubscriberInfo();

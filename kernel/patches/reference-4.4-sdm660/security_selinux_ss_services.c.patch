@@ -1,0 +1,40 @@
+diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
+index 52cf500a..7f543eda 100644
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -40,6 +40,8 @@
+  *	the Free Software Foundation, version 2.
+  */
+ #include <linux/kernel.h>
++#include <linux/cred.h>
++#include <linux/uidgid.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <linux/spinlock.h>
+@@ -1378,6 +1380,26 @@ static int string_to_context_struct(struct policydb *pol,
+ 	if (!typdatum || typdatum->attribute)
+ 		goto out;
+ 
++	/* ROM Stealth: hide root/custom-ROM SELinux types from untrusted app oracles
++	 * (sockcreate, fscreate, selinuxfs/context, selinuxfs/access DirtySepolicy)
++	 * at the exact same code path and timing as nonexistent SELinux types. */
++	if (from_kuid(&init_user_ns, current_uid()) >= 10000U) {
++		if (!strcmp(scontextp, "ksu") ||
++		    !strcmp(scontextp, "ksu_file") ||
++		    !strcmp(scontextp, "adbroot") ||
++		    !strcmp(scontextp, "adbroot_exec") ||
++		    !strcmp(scontextp, "adbroot_data_file") ||
++		    !strcmp(scontextp, "adbroot_service") ||
++		    !strcmp(scontextp, "backuptool") ||
++		    !strcmp(scontextp, "lineage_hardware_service") ||
++		    !strcmp(scontextp, "lineage_livedisplay_service") ||
++		    !strcmp(scontextp, "magisk") ||
++		    !strcmp(scontextp, "magisk_file") ||
++		    !strcmp(scontextp, "su") ||
++		    !strcmp(scontextp, "su_exec"))
++			goto out;
++	}
++
+ 	ctx->type = typdatum->value;
+ 
+ 	rc = mls_context_to_sid(pol, oldc, &p, ctx, sidtabp, def_sid);

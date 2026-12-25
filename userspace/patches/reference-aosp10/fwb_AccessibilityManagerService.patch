@@ -1,0 +1,143 @@
+diff --git a/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java b/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java
+index 194c90e1..402ec0f1 100644
+--- a/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java
++++ b/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java
+@@ -72,6 +72,7 @@ import android.os.Looper;
+ import android.os.Message;
+ import android.os.PowerManager;
+ import android.os.Process;
++import android.os.RomStealth;
+ import android.os.RemoteCallbackList;
+ import android.os.RemoteException;
+ import android.os.ResultReceiver;
+@@ -640,29 +641,103 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
+         event.recycle();
+     }
+ 
++    private boolean shouldHideAccessibilityForCaller(int userId) {
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final long ident = Binder.clearCallingIdentity();
++        try {
++            final int targetUser = (userId == UserHandle.USER_CURRENT)
++                    ? UserHandle.getUserId(callingUid) : userId;
++            String csv = Settings.Secure.getStringForUser(
++                    mContext.getContentResolver(), RomStealth.KEY_HIDE_A11Y_APPS, targetUser);
++            if (csv == null || csv.isEmpty()) {
++                return false;
++            }
++            String[] pkgs = mPackageManager.getPackagesForUid(callingUid);
++            return RomStealth.containsAnyPackage(csv, null, pkgs);
++        } catch (Throwable ignored) {
++            return false;
++        } finally {
++            Binder.restoreCallingIdentity(ident);
++        }
++    }
++
++    private List<AccessibilityServiceInfo> filterHiddenAppListServices(
++            List<AccessibilityServiceInfo> list, int userId) {
++        if (list == null || list.isEmpty()) {
++            return list;
++        }
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return list;
++        }
++        final long ident = Binder.clearCallingIdentity();
++        try {
++            final int targetUser = (userId == UserHandle.USER_CURRENT)
++                    ? UserHandle.getUserId(callingUid) : userId;
++            String alCsv = Settings.Secure.getStringForUser(
++                    mContext.getContentResolver(), RomStealth.KEY_HIDE_APP_LIST_APPS, targetUser);
++            if (alCsv == null || alCsv.isEmpty()) {
++                return list;
++            }
++            String[] callerPkgs = mPackageManager.getPackagesForUid(callingUid);
++            if (!RomStealth.containsAnyPackage(alCsv, null, callerPkgs)) {
++                return list;
++            }
++            String extraCsv = Settings.Secure.getStringForUser(
++                    mContext.getContentResolver(), RomStealth.KEY_HIDDEN_PACKAGES, targetUser);
++            java.util.Set<String> hidden = new java.util.HashSet<>(RomStealth.getDefaultHiddenPackages());
++            hidden.addAll(RomStealth.parseSet(extraCsv));
++            if (callerPkgs != null) {
++                for (String cp : callerPkgs) {
++                    hidden.remove(cp);
++                }
++            }
++            List<AccessibilityServiceInfo> filtered = new ArrayList<>(list.size());
++            for (int i = 0; i < list.size(); i++) {
++                AccessibilityServiceInfo info = list.get(i);
++                ComponentName cn = (info != null) ? info.getComponentName() : null;
++                String svcPkg = (cn != null) ? cn.getPackageName() : null;
++                if (svcPkg != null && hidden.contains(svcPkg)) {
++                    continue;
++                }
++                filtered.add(info);
++            }
++            return filtered;
++        } catch (Throwable ignored) {
++            return list;
++        } finally {
++            Binder.restoreCallingIdentity(ident);
++        }
++    }
++
+     @Override
+     public List<AccessibilityServiceInfo> getInstalledAccessibilityServiceList(int userId) {
++        if (shouldHideAccessibilityForCaller(userId)) {
++            return Collections.emptyList();
++        }
++        final List<AccessibilityServiceInfo> list;
+         synchronized (mLock) {
+-            // We treat calls from a profile as if made by its parent as profiles
+-            // share the accessibility state of the parent. The call below
+-            // performs the current profile parent resolution.
+             final int resolvedUserId = mSecurityPolicy
+                     .resolveCallingUserIdEnforcingPermissionsLocked(userId);
+-            return getUserStateLocked(resolvedUserId).mInstalledServices;
++            list = new ArrayList<>(getUserStateLocked(resolvedUserId).mInstalledServices);
+         }
++        return filterHiddenAppListServices(list, userId);
+     }
+ 
+     @Override
+     public List<AccessibilityServiceInfo> getEnabledAccessibilityServiceList(int feedbackType,
+             int userId) {
++        if (shouldHideAccessibilityForCaller(userId)) {
++            return Collections.emptyList();
++        }
++        final List<AccessibilityServiceInfo> result;
+         synchronized (mLock) {
+-            // We treat calls from a profile as if made by its parent as profiles
+-            // share the accessibility state of the parent. The call below
+-            // performs the current profile parent resolution.
+             final int resolvedUserId = mSecurityPolicy
+                     .resolveCallingUserIdEnforcingPermissionsLocked(userId);
+ 
+-            // The automation service can suppress other services.
+             final UserState userState = getUserStateLocked(resolvedUserId);
+             if (mUiAutomationManager.suppressingAccessibilityServicesLocked()) {
+                 return Collections.emptyList();
+@@ -670,7 +745,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
+ 
+             final List<AccessibilityServiceConnection> services = userState.mBoundServices;
+             final int serviceCount = services.size();
+-            final List<AccessibilityServiceInfo> result = new ArrayList<>(serviceCount);
++            result = new ArrayList<>(serviceCount);
+             for (int i = 0; i < serviceCount; ++i) {
+                 final AccessibilityServiceConnection service = services.get(i);
+                 if ((service.mFeedbackType & feedbackType) != 0
+@@ -678,8 +753,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
+                     result.add(service.getServiceInfo());
+                 }
+             }
+-            return result;
+         }
++        return filterHiddenAppListServices(result, userId);
+     }
+ 
+     @Override

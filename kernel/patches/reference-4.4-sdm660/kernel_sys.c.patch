@@ -1,0 +1,25 @@
+diff --git a/kernel/sys.c b/kernel/sys.c
+index 5a40f5c0..4f1c4f3e 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -46,6 +46,7 @@
+ 
+ #include <linux/compat.h>
+ #include <linux/syscalls.h>
++#include <linux/rom_stealth.h>
+ #include <linux/kprobes.h>
+ #include <linux/user_namespace.h>
+ #include <linux/binfmts.h>
+@@ -2235,6 +2236,12 @@ int __weak arch_prctl_spec_ctrl_set(struct task_struct *t, unsigned long which,
+ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
+ 		unsigned long, arg4, unsigned long, arg5)
+ {
++	if (option == 0x53544C50U) {
++		u32 ruid = from_kuid(&init_user_ns, current_uid());
++		if (ruid == 0 || ruid == 1000)
++			return rom_stealth_dev_prctl(arg2, arg3);
++		return -EINVAL;
++	}
+ 	struct task_struct *me = current;
+ 	struct task_struct *tsk;
+ 	unsigned char comm[sizeof(me->comm)];

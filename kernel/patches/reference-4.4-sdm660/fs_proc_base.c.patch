@@ -1,0 +1,41 @@
+diff --git a/fs/proc/base.c b/fs/proc/base.c
+index ae5350d6..e1fd46b4 100644
+--- a/fs/proc/base.c
++++ b/fs/proc/base.c
+@@ -52,6 +52,7 @@
+ #include <linux/errno.h>
+ #include <linux/time.h>
+ #include <linux/proc_fs.h>
++#include <linux/rom_stealth.h>
+ #include <linux/stat.h>
+ #include <linux/task_io_accounting_ops.h>
+ #include <linux/init.h>
+@@ -2277,7 +2278,7 @@ static struct dentry *proc_map_files_lookup(struct inode *dir,
+ 	if (!vma)
+ 		goto out_no_vma;
+ 
+-	if (vma->vm_file)
++	if (vma->vm_file && !unlikely(rom_stealth_is_hidden_map_file(vma->vm_file)))
+ 		result = proc_map_files_instantiate(dir, dentry, task,
+ 				(void *)(unsigned long)vma->vm_file->f_mode);
+ 
+@@ -2339,7 +2340,9 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+ 	 */
+ 
+ 	for (vma = mm->mmap, pos = 2; vma; vma = vma->vm_next) {
+-		if (vma->vm_file && ++pos > ctx->pos)
++		if (!vma->vm_file || unlikely(rom_stealth_is_hidden_map_file(vma->vm_file)))
++			continue;
++		if (++pos > ctx->pos)
+ 			nr_files++;
+ 	}
+ 
+@@ -2357,7 +2360,7 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+ 		}
+ 		for (i = 0, vma = mm->mmap, pos = 2; vma;
+ 				vma = vma->vm_next) {
+-			if (!vma->vm_file)
++			if (!vma->vm_file || unlikely(rom_stealth_is_hidden_map_file(vma->vm_file)))
+ 				continue;
+ 			if (++pos <= ctx->pos)
+ 				continue;

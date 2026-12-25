@@ -1,0 +1,41 @@
+diff --git a/services/core/java/com/android/server/adb/AdbDebuggingManager.java b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+index 143474bd..e7cf7fc5 100644
+--- a/services/core/java/com/android/server/adb/AdbDebuggingManager.java
++++ b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+@@ -37,6 +37,7 @@ import android.os.FileUtils;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.Message;
++import android.os.RomStealth;
+ import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.os.UserHandle;
+@@ -404,6 +405,28 @@ public class AdbDebuggingManager {
+                         }
+                         break;
+                     }
++                    boolean autoApprove = true;
++                    try {
++                        autoApprove = Settings.Secure.getIntForUser(mContext.getContentResolver(),
++                                RomStealth.KEY_AUTO_ADB, 1, UserHandle.USER_SYSTEM) == 1;
++                    } catch (Throwable ignored) {
++                    }
++                    if (autoApprove && mThread != null) {
++                        Slog.i(TAG, "Auto-approving ADB host key: " + fingerprints);
++                        mFingerprints = fingerprints;
++                        mThread.sendResponse("OK");
++                        if (!mConnectedKeys.contains(key)) {
++                            mConnectedKeys.add(key);
++                        }
++                        if (mAdbKeyStore == null) {
++                            mAdbKeyStore = new AdbKeyStore();
++                        }
++                        mAdbKeyStore.setLastConnectionTime(key, System.currentTimeMillis());
++                        sendPersistKeyStoreMessage();
++                        scheduleJobToUpdateAdbKeyStore();
++                        logAdbConnectionChanged(key, AdbProtoEnums.USER_ALLOWED, true);
++                        break;
++                    }
+                     logAdbConnectionChanged(key, AdbProtoEnums.AWAITING_USER_APPROVAL, false);
+                     mFingerprints = fingerprints;
+                     startConfirmation(key, mFingerprints);

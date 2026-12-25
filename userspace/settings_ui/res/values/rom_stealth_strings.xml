@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rom_stealth_title">ROM Stealth</string>
+    <string name="rom_stealth_summary">Per-app profiles, spoof, and privacy guards</string>
+
+    <string name="rom_stealth_cat_profiles">Multi-Profile &amp; Device Identity</string>
+    <string name="rom_stealth_app_profiles_title">App Profiles &amp; Privacy</string>
+    <string name="rom_stealth_app_profiles_summary">Per-app multi-profile data isolation, device spoofing, ID regen &amp; KuySpoof backup/restore</string>
+
+    <string name="rom_stealth_cat_guards">Per-App Stealth Guards</string>
+    <string name="rom_stealth_hide_dev_title">Hide Developer Options &amp; ADB</string>
+    <string name="rom_stealth_hide_dev_summary">Hide ADB, USB debugging, Developer Options &amp; mock location per app</string>
+    <string name="rom_stealth_hide_applist_title">Hide App List (Target apps)</string>
+    <string name="rom_stealth_hide_applist_summary">Hide root, stealth, modding, and custom-ROM packages from selected apps</string>
+    <string name="rom_stealth_hidden_pkgs_title">Extra Hidden Packages</string>
+    <string name="rom_stealth_hidden_pkgs_summary">Additional packages hidden from target apps above</string>
+    <string name="rom_stealth_hide_a11y_title">Hide Accessibility Services</string>
+    <string name="rom_stealth_hide_a11y_summary">Report zero installed and enabled accessibility services per app</string>
+
+    <string name="rom_stealth_cat_system">Rescue &amp; Runtime</string>
+    <string name="rom_stealth_auto_adb_title">Auto ADB &amp; Auto-Approve</string>
+    <string name="rom_stealth_auto_adb_summary">Keep USB debugging on at boot and auto-authorize PC RSA keys (ro.adb.secure=1 kept)</string>
+    <string name="rom_stealth_status_title">Kernel &amp; Stealth Engine Status</string>
+</resources>

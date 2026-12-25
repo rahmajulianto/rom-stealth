@@ -1,0 +1,56 @@
+diff --git a/core/java/android/app/ApplicationPackageManager.java b/core/java/android/app/ApplicationPackageManager.java
+index fbd3c53b..b53f19cf 100644
+--- a/core/java/android/app/ApplicationPackageManager.java
++++ b/core/java/android/app/ApplicationPackageManager.java
+@@ -168,6 +168,7 @@ public class ApplicationPackageManager extends PackageManager {
+             PackageInfo pi = mPM.getPackageInfoVersioned(versionedPackage,
+                     updateFlagsForPackage(flags, userId), userId);
+             if (pi != null) {
++                StealthProfileHook.filterPackageInfo(pi.packageName, pi);
+                 return pi;
+             }
+         } catch (RemoteException e) {
+@@ -183,6 +184,7 @@ public class ApplicationPackageManager extends PackageManager {
+             PackageInfo pi = mPM.getPackageInfo(packageName,
+                     updateFlagsForPackage(flags, userId), userId);
+             if (pi != null) {
++                StealthProfileHook.filterPackageInfo(pi.packageName, pi);
+                 return pi;
+             }
+         } catch (RemoteException e) {
+@@ -607,35 +609,8 @@ public class ApplicationPackageManager extends PackageManager {
+         return hasSystemFeature(name, 0);
+     }
+ 
+-    private static final String[] featuresPixel = {
+-            "com.google.android.apps.photos.PIXEL_2019_PRELOAD",
+-            "com.google.android.apps.photos.PIXEL_2019_MIDYEAR_PRELOAD",
+-            "com.google.android.apps.photos.PIXEL_2018_PRELOAD",
+-            "com.google.android.apps.photos.PIXEL_2017_PRELOAD",
+-            "com.google.android.feature.PIXEL_2021_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2021_MIDYEAR_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2020_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2020_MIDYEAR_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2019_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2019_MIDYEAR_EXPERIENCE",
+-            "com.google.android.feature.PIXEL_2017_EXPERIENCE"
+-    };
+-
+-    private static final String[] featuresNexus = {
+-            "com.google.android.apps.photos.NEXUS_PRELOAD",
+-            "com.google.android.apps.photos.nexus_preload"
+-    };
+-
+     @Override
+     public boolean hasSystemFeature(String name, int version) {
+-        String packageName = ActivityThread.currentPackageName();
+-        if (packageName != null &&
+-                packageName.equals("com.google.android.apps.photos") &&
+-                SystemProperties.getBoolean("persist.sys.pixelprops.gphotos", true)) {
+-            if (Arrays.asList(featuresPixel).contains(name)) return false;
+-            if (Arrays.asList(featuresNexus).contains(name)) return true;
+-        }
+-        if (Arrays.asList(featuresPixel).contains(name)) return true;
+         try {
+             return mPM.hasSystemFeature(name, version);
+         } catch (RemoteException e) {

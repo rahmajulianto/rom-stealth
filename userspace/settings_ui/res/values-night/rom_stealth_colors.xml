@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="stealth_sheet_bg">#1C2117</color>
+    <color name="stealth_canvas">#141810</color>
+    <color name="stealth_stroke">#2E3626</color>
+    <color name="stealth_tonal">#2A3420</color>
+    <color name="stealth_chip_bg">#2E3A21</color>
+    <color name="stealth_accent">#B4D380</color>
+    <color name="stealth_cta_fg">#1B2A05</color>
+    <color name="stealth_ripple">#28B4D380</color>
+    <color name="stealth_check_off">#8E9884</color>
+</resources>

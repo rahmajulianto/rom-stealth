@@ -1,0 +1,24 @@
+{
+  "profiles": {
+    "full": {
+      "description": "Complete ROM Stealth suite: kernel + bionic + init + servicemanager + framework + services + Settings UI + native + AppProfiles",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "settings_ui", "native", "app"]
+    },
+    "kernel-only": {
+      "description": "Kernel stealth hooks only (SELinux oracle/seqno, prop_area shadow, /data/local/tmp ino, path/VMA/JDWP/SoC stealth)",
+      "modules": ["kernel"]
+    },
+    "userspace-only": {
+      "description": "All userspace components without touching kernel tree",
+      "modules": ["bionic", "init", "servicemanager", "framework", "services", "settings_ui", "native", "app"]
+    },
+    "no-ui": {
+      "description": "Headless ROM Stealth (kernel + bionic + init + servicemanager + framework + services + native) without Settings UI changes",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "native"]
+    },
+    "duck-zero": {
+      "description": "Minimal set required for 0 Warning & 0 software Danger on Duck Detector (kernel + bionic + init + servicemanager + services)",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "services"]
+    }
+  }
+}

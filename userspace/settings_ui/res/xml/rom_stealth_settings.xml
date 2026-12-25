@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:key="rom_stealth_screen"
+    android:title="@string/rom_stealth_title">
+
+    <PreferenceCategory
+        android:key="stealth_profiles_category"
+        android:title="@string/rom_stealth_cat_profiles">
+
+        <Preference
+            android:key="stealth_open_app_profiles"
+            android:title="@string/rom_stealth_app_profiles_title"
+            android:summary="@string/rom_stealth_app_profiles_summary" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:key="stealth_per_app_category"
+        android:title="@string/rom_stealth_cat_guards">
+
+        <Preference
+            android:key="stealth_hide_dev"
+            android:title="@string/rom_stealth_hide_dev_title"
+            android:summary="@string/rom_stealth_hide_dev_summary" />
+
+        <Preference
+            android:key="stealth_hide_applist"
+            android:title="@string/rom_stealth_hide_applist_title"
+            android:summary="@string/rom_stealth_hide_applist_summary" />
+
+        <Preference
+            android:key="stealth_hidden_pkgs"
+            android:title="@string/rom_stealth_hidden_pkgs_title"
+            android:summary="@string/rom_stealth_hidden_pkgs_summary" />
+
+        <Preference
+            android:key="stealth_hide_a11y"
+            android:title="@string/rom_stealth_hide_a11y_title"
+            android:summary="@string/rom_stealth_hide_a11y_summary" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:key="stealth_system_category"
+        android:title="@string/rom_stealth_cat_system">
+
+        <SwitchPreference
+            android:key="stealth_auto_adb"
+            android:title="@string/rom_stealth_auto_adb_title"
+            android:summary="@string/rom_stealth_auto_adb_summary"
+            android:defaultValue="true" />
+
+        <Preference
+            android:key="stealth_engine_status"
+            android:title="@string/rom_stealth_status_title"
+            android:selectable="false" />
+
+    </PreferenceCategory>
+
+</PreferenceScreen>

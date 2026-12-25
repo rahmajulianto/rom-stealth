@@ -1,0 +1,22 @@
+diff --git a/fs/proc/uptime.c b/fs/proc/uptime.c
+index 33de567c..81094e6d 100644
+--- a/fs/proc/uptime.c
++++ b/fs/proc/uptime.c
+@@ -1,3 +1,4 @@
++#include <linux/rom_stealth.h>
+ #include <linux/fs.h>
+ #include <linux/init.h>
+ #include <linux/proc_fs.h>
+@@ -21,6 +22,12 @@ static int uptime_proc_show(struct seq_file *m, void *v)
+ 		idletime += (__force u64) kcpustat_cpu(i).cpustat[CPUTIME_IDLE];
+ 
+ 	get_monotonic_boottime(&uptime);
++	{
++		u32 _suid = from_kuid(&init_user_ns, current_uid());
++		u64 _uoff = 0;
++		if (_suid >= 10000 && stealth_lookup_uptime_off(_suid, &_uoff))
++			uptime.tv_sec += _uoff;
++	}
+ 	nsec = cputime64_to_jiffies64(idletime) * TICK_NSEC;
+ 	idle.tv_sec = div_u64_rem(nsec, NSEC_PER_SEC, &rem);
+ 	idle.tv_nsec = rem;

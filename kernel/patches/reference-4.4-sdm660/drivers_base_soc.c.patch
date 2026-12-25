@@ -1,0 +1,34 @@
+diff --git a/drivers/base/soc.c b/drivers/base/soc.c
+index 84242e6b..f2644138 100644
+--- a/drivers/base/soc.c
++++ b/drivers/base/soc.c
+@@ -14,6 +14,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/sys_soc.h>
+ #include <linux/err.h>
++#include <linux/rom_stealth.h>
+ 
+ static DEFINE_IDA(soc_ida);
+ 
+@@ -70,6 +71,21 @@ static ssize_t soc_info_get(struct device *dev,
+ 			    char *buf)
+ {
+ 	struct soc_device *soc_dev = container_of(dev, struct soc_device, dev);
++	u32 _suid = from_kuid(&init_user_ns, current_uid());
++	if (_suid >= 10000 && (attr == &dev_attr_machine || attr == &dev_attr_soc_id)) {
++		char _hw[96];
++		if (stealth_lookup_hw(_suid, _hw, sizeof(_hw))) {
++			const char *_m = NULL, *_id = NULL;
++			if (strstr(_hw, "LAHAINA")) { _m = "LAHAINA"; _id = "415"; }
++			else if (strstr(_hw, "SM8450")) { _m = "SM8450"; _id = "457"; }
++			else if (strstr(_hw, "Tensor")) { _m = "Tensor"; _id = "400"; }
++			else if (strstr(_hw, "Exynos")) { _m = "Exynos 2100"; _id = "9840"; }
++			else if (strstr(_hw, "MT6877")) { _m = "MT6877"; _id = "6877"; }
++			else if (strstr(_hw, "Kirin990")) { _m = "Kirin990"; _id = "3690"; }
++			if (attr == &dev_attr_machine && _m) return sprintf(buf, "%s\n", _m);
++			if (attr == &dev_attr_soc_id && _id) return sprintf(buf, "%s\n", _id);
++		}
++	}
+ 
+ 	if (attr == &dev_attr_machine)
+ 		return sprintf(buf, "%s\n", soc_dev->attr->machine);

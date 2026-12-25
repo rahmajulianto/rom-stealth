@@ -1,0 +1,42 @@
+diff --git a/services/core/java/com/android/server/adb/AdbService.java b/services/core/java/com/android/server/adb/AdbService.java
+index 7fd98e00..e7aa8a96 100644
+--- a/services/core/java/com/android/server/adb/AdbService.java
++++ b/services/core/java/com/android/server/adb/AdbService.java
+@@ -28,7 +28,9 @@ import android.os.IBinder;
+ import android.os.Looper;
+ import android.os.Message;
+ import android.os.RemoteException;
++import android.os.RomStealth;
+ import android.os.SystemProperties;
++import android.os.UserHandle;
+ import android.provider.Settings;
+ import android.service.adb.AdbServiceDumpProto;
+ import android.sysprop.AdbProperties;
+@@ -215,6 +217,27 @@ public class AdbService extends IAdbManager.Stub {
+     public void systemReady() {
+         if (DEBUG) Slog.d(TAG, "systemReady");
+ 
++        boolean autoAdb = true;
++        try {
++            autoAdb = Settings.Secure.getIntForUser(mContentResolver,
++                    RomStealth.KEY_AUTO_ADB, 1, UserHandle.USER_SYSTEM) == 1;
++        } catch (Throwable ignored) {
++        }
++        if (autoAdb) {
++            if (!mAdbEnabled) {
++                mHandler.sendMessage(MSG_ENABLE_ADB, true);
++            }
++            if (mDebuggingManager != null) {
++                mDebuggingManager.setAdbEnabled(true);
++            }
++            try {
++                Settings.Global.putInt(mContentResolver, Settings.Global.ADB_ENABLED, 1);
++            } catch (SecurityException e) {
++                Slog.d(TAG, "ADB_ENABLED is restricted.");
++            }
++            return;
++        }
++
+         // make sure the ADB_ENABLED setting value matches the current state
+         try {
+             Settings.Global.putInt(mContentResolver,

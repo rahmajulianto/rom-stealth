@@ -1,0 +1,55 @@
+#!/system/bin/sh
+# sys_cfg_sync - Root worker daemon (u:r:ksu:s0) for zero-prompt, zero-AVC App Profiles UI
+APP_IPC="/data/data/com.android.stealthprofiles/files/ipc"
+CTL="/system/bin/sys_cfg_ctl"
+
+echo 1 > /proc/sys/kernel/yama/ptrace_scope 2>/dev/null
+rm -rf /data/local/tmp/stealth_profiles 2>/dev/null
+"$CTL" sync-all >/dev/null 2>&1
+
+process_queue() {
+    QDIR="$1"
+    REQ="$QDIR/.req"
+    RES="$QDIR/.res"
+
+    [ -s "$REQ" ] || return 0
+    RAW="$(head -n 1 "$REQ" 2>/dev/null | tr -d "\r\n")"
+    rm -f "$REQ" 2>/dev/null
+    [ -n "$RAW" ] || return 0
+
+    REQ_ID=""
+    CMD="$RAW"
+    case "$RAW" in
+        REQ_*)
+            REQ_ID="${RAW%% *}"
+            CMD="${RAW#* }"
+            ;;
+    esac
+
+    OUT="$("$CTL" $CMD 2>&1)"
+
+    TMP="${RES}.tmp"
+    if [ -n "$REQ_ID" ]; then
+        printf "REQ_ID=%s\n%s\n" "$REQ_ID" "$OUT" > "$TMP"
+    else
+        printf "%s\n" "$OUT" > "$TMP"
+    fi
+
+    OWNER="$(stat -c "%u:%g" "$QDIR" 2>/dev/null)"
+    CTX="$(ls -dZ "$QDIR" 2>/dev/null | awk "{print \$1}")"
+    [ -n "$OWNER" ] && chown "$OWNER" "$TMP" 2>/dev/null
+    chmod 600 "$TMP" 2>/dev/null
+    if [ -n "$CTX" ] && [ "$CTX" != "?" ]; then
+        chcon "$CTX" "$TMP" 2>/dev/null
+    else
+        restorecon "$TMP" 2>/dev/null
+    fi
+    mv -f "$TMP" "$RES" 2>/dev/null
+}
+
+while true; do
+    if [ -d "$APP_IPC" ]; then
+        process_queue "$APP_IPC"
+    fi
+    sleep 0.1
+done

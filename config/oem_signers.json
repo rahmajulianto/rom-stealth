@@ -1,0 +1,16 @@
+{
+  "notes": "OEM-coherent X.509 v3 ECDSA platform signer DNs synthesized for the 'android' package in StealthProfileHook.java.",
+  "signers": {
+    "xiaomi":   {"C": "CN", "ST": "Beijing",     "L": "Beijing",       "O": "Xiaomi Inc.",                        "OU": "MIUI",           "CN": "MIUI"},
+    "oppo":     {"C": "CN", "ST": "Guangdong",   "L": "Shenzhen",      "O": "OPPO",                               "OU": "ColorOS",        "CN": "OPPO"},
+    "realme":   {"C": "CN", "ST": "Guangdong",   "L": "Shenzhen",      "O": "realme",                             "OU": "realme",         "CN": "realme"},
+    "oneplus":  {"C": "CN", "ST": "Guangdong",   "L": "Shenzhen",      "O": "OnePlus",                            "OU": "OnePlus",        "CN": "OnePlus"},
+    "samsung":  {"C": "KR", "ST": "Gyeonggi-do", "L": "Suwon",         "O": "Samsung Electronics Co., Ltd.",      "OU": "Samsung Mobile", "CN": "Samsung"},
+    "vivo":     {"C": "CN", "ST": "Guangdong",   "L": "Dongguan",      "O": "vivo Mobile Communication Co., Ltd.","OU": "vivo",           "CN": "vivo"},
+    "huawei":   {"C": "CN", "ST": "Guangdong",   "L": "Shenzhen",      "O": "Huawei Technologies Co., Ltd.",      "OU": "Android",        "CN": "Huawei"},
+    "sony":     {"C": "JP", "ST": "Tokyo",       "L": "Tokyo",         "O": "Sony Mobile Communications Inc.",    "OU": "Android",        "CN": "Sony"},
+    "motorola": {"C": "US", "ST": "Illinois",    "L": "Chicago",       "O": "Motorola Mobility LLC",              "OU": "Android",        "CN": "Motorola"},
+    "asus":     {"C": "TW", "ST": "Taipei",      "L": "Taipei",        "O": "ASUSTeK Computer Inc.",              "OU": "Android",        "CN": "ASUS"},
+    "google":   {"C": "US", "ST": "California",  "L": "Mountain View", "O": "Google LLC",                         "OU": "Android",        "CN": "Android"}
+  }
+}

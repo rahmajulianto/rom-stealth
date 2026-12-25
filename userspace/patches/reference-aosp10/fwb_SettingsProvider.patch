@@ -1,0 +1,309 @@
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+index 7a652146..e7051be1 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -401,18 +401,21 @@ public class SettingsProvider extends ContentProvider {
+ 
+             case Settings.CALL_METHOD_GET_GLOBAL: {
+                 Setting setting = getGlobalSetting(name);
+-                return packageValueForCallResult(setting, isTrackingGeneration(args));
++                boolean track = isTrackingGeneration(args) && !isStealthUncacheableKey(name);
++                return packageValueForCallResult(setting, track);
+             }
+ 
+             case Settings.CALL_METHOD_GET_SECURE: {
+                 Setting setting = getSecureSetting(name, requestingUserId,
+                         /*enableOverride=*/ true);
+-                return packageValueForCallResult(setting, isTrackingGeneration(args));
++                boolean track = isTrackingGeneration(args) && !isStealthUncacheableKey(name);
++                return packageValueForCallResult(setting, track);
+             }
+ 
+             case Settings.CALL_METHOD_GET_SYSTEM: {
+                 Setting setting = getSystemSetting(name, requestingUserId);
+-                return packageValueForCallResult(setting, isTrackingGeneration(args));
++                boolean track = isTrackingGeneration(args) && !isStealthUncacheableKey(name);
++                return packageValueForCallResult(setting, track);
+             }
+ 
+             case Settings.CALL_METHOD_PUT_CONFIG: {
+@@ -1173,6 +1176,116 @@ public class SettingsProvider extends ContentProvider {
+         }
+     }
+ 
++    private static boolean isStealthDevSettingKey(String name) {
++        if (name == null) return false;
++        return "adb_enabled".equals(name)
++                || "adb_wifi_enabled".equals(name)
++                || "adb_port".equals(name)
++                || "development_settings_enabled".equals(name)
++                || "stay_on_while_plugged_in".equals(name)
++                || "wait_for_debugger".equals(name)
++                || "debug_app".equals(name)
++                || "oem_unlock_enabled".equals(name)
++                || "verifier_verify_adb_installs".equals(name)
++                || "mock_location".equals(name)
++                || "usb_mass_storage_enabled".equals(name);
++    }
++
++    private static boolean isStealthA11yKey(String name) {
++        return "accessibility_enabled".equals(name)
++                || "enabled_accessibility_services".equals(name);
++    }
++
++    private static boolean isStealthUncacheableKey(String name) {
++        return name != null && ("android_id".equals(name)
++                || name.startsWith("rom_stealth_")
++                || isStealthDevSettingKey(name)
++                || isStealthA11yKey(name));
++    }
++
++    private static boolean isStealthAbsentDevKey(String name) {
++        return "verifier_verify_adb_installs".equals(name);
++    }
++
++    private static String getStealthSpoofValue(String name) {
++        if ("adb_port".equals(name)) return "-1";
++        if ("debug_app".equals(name) || "enabled_accessibility_services".equals(name)) return "";
++        return "0";
++    }
++
++    private boolean isStealthCallerInListLocked(int userId, String secureListKey) {
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final String pkg = getCallingPackage();
++        if (android.text.TextUtils.isEmpty(pkg) || "com.android.stealthprofiles".equals(pkg)) {
++            return false;
++        }
++        final SettingsState secState = mSettingsRegistry.getSettingsLocked(
++                SETTINGS_TYPE_SECURE, userId);
++        if (secState == null) {
++            return false;
++        }
++        final Setting listSetting = secState.getSettingLocked(secureListKey);
++        if (listSetting == null || listSetting.isNull()) {
++            return false;
++        }
++        final String csv = listSetting.getValue();
++        if (android.text.TextUtils.isEmpty(csv)) {
++            return false;
++        }
++        return ("," + csv + ",").contains("," + pkg + ",");
++    }
++
++    private boolean isStealthInternalKeyHiddenForCaller(String name) {
++        if (name == null || !name.startsWith("rom_stealth_")) {
++            return false;
++        }
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final String pkg = getCallingPackage();
++        return !"com.android.stealthprofiles".equals(pkg);
++    }
++
++    private boolean isStealthHideDevCallerLocked(int userId) {
++        final int callingUid = Binder.getCallingUid();
++        if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) {
++            return false;
++        }
++        final String pkg = getCallingPackage();
++        if (android.text.TextUtils.isEmpty(pkg) || "com.android.stealthprofiles".equals(pkg)) {
++            return false;
++        }
++        final SettingsState secState = mSettingsRegistry.getSettingsLocked(
++                SETTINGS_TYPE_SECURE, userId);
++        if (secState == null) {
++            return false;
++        }
++        final Setting listSetting = secState.getSettingLocked("rom_stealth_hide_dev_apps");
++        if (listSetting == null || listSetting.isNull()) {
++            return false;
++        }
++        final String csv = listSetting.getValue();
++        if (android.text.TextUtils.isEmpty(csv)) {
++            return false;
++        }
++        return ("," + csv + ",").contains("," + pkg + ",");
++    }
++
++    private Setting makeStealthZeroSettingLocked(SettingsState settingsState, String name) {
++        final String sv = getStealthSpoofValue(name);
++        return settingsState.new Setting(name, sv, sv, "android", null, true, "0") {
++            @Override
++            public boolean update(String value, boolean setDefault, String packageName,
++                    String tag, boolean forceNonSystemPackage) {
++                return false;
++            }
++        };
++    }
++
+     private Cursor getAllGlobalSettings(String[] projection) {
+         if (DEBUG) {
+             Slog.v(LOG_TAG, "getAllGlobalSettings()");
+@@ -1191,10 +1304,16 @@ public class SettingsProvider extends ContentProvider {
+             String[] normalizedProjection = normalizeProjection(projection);
+             MatrixCursor result = new MatrixCursor(normalizedProjection, nameCount);
+ 
++            final boolean stealthHideDev = isStealthHideDevCallerLocked(UserHandle.getCallingUserId());
+             // Anyone can get the global settings, so no security checks.
+             for (int i = 0; i < nameCount; i++) {
+                 String name = names.get(i);
+-                Setting setting = settingsState.getSettingLocked(name);
++                if (stealthHideDev && isStealthAbsentDevKey(name)) {
++                    continue;
++                }
++                Setting setting = (stealthHideDev && isStealthDevSettingKey(name))
++                        ? makeStealthZeroSettingLocked(settingsState, name)
++                        : settingsState.getSettingLocked(name);
+                 appendSettingToCursor(result, setting);
+             }
+ 
+@@ -1212,6 +1331,17 @@ public class SettingsProvider extends ContentProvider {
+ 
+         // Get the value.
+         synchronized (mLock) {
++            if (isStealthDevSettingKey(name)
++                    && isStealthHideDevCallerLocked(UserHandle.getCallingUserId())) {
++                final SettingsState settingsState = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_GLOBAL, UserHandle.USER_SYSTEM);
++                if (settingsState != null) {
++                    if (isStealthAbsentDevKey(name)) {
++                        return settingsState.getNullSetting();
++                    }
++                    return makeStealthZeroSettingLocked(settingsState, name);
++                }
++            }
+             return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_GLOBAL,
+                     UserHandle.USER_SYSTEM, name);
+         }
+@@ -1341,7 +1471,9 @@ public class SettingsProvider extends ContentProvider {
+                 final int owningUserId = resolveOwningUserIdForSecureSettingLocked(callingUserId,
+                         name);
+ 
+-                if (!isSecureSettingAccessible(name, callingUserId, owningUserId)) {
++                if (isStealthInternalKeyHiddenForCaller(name)
++                        || (isStealthAbsentDevKey(name) && isStealthHideDevCallerLocked(owningUserId))
++                        || !isSecureSettingAccessible(name, callingUserId, owningUserId)) {
+                     // This caller is not permitted to access this setting. Pretend the setting
+                     // doesn't exist.
+                     continue;
+@@ -1352,6 +1484,15 @@ public class SettingsProvider extends ContentProvider {
+                 final Setting setting;
+                 if (isNewSsaidSetting(name)) {
+                     setting = getSsaidSettingLocked(ssaidCallingPkg, owningUserId);
++                } else if ((isStealthDevSettingKey(name)
++                        && isStealthHideDevCallerLocked(owningUserId))
++                        || (isStealthA11yKey(name)
++                        && isStealthCallerInListLocked(owningUserId, "rom_stealth_hide_a11y_apps"))) {
++                    SettingsState secState = mSettingsRegistry.getSettingsLocked(
++                            SETTINGS_TYPE_SECURE, owningUserId);
++                    setting = (secState != null)
++                            ? makeStealthZeroSettingLocked(secState, name)
++                            : mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE, owningUserId, name);
+                 } else {
+                     setting = mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE, owningUserId,
+                             name);
+@@ -1381,7 +1522,8 @@ public class SettingsProvider extends ContentProvider {
+         // Determine the owning user as some profile settings are cloned from the parent.
+         final int owningUserId = resolveOwningUserIdForSecureSettingLocked(callingUserId, name);
+ 
+-        if (!isSecureSettingAccessible(name, callingUserId, owningUserId)) {
++        if (isStealthInternalKeyHiddenForCaller(name)
++                || !isSecureSettingAccessible(name, callingUserId, owningUserId)) {
+             // This caller is not permitted to access this setting. Pretend the setting doesn't
+             // exist.
+             SettingsState settings = mSettingsRegistry.getSettingsLocked(SETTINGS_TYPE_SECURE,
+@@ -1408,6 +1550,18 @@ public class SettingsProvider extends ContentProvider {
+ 
+         // Not the SSAID; do a straight lookup
+         synchronized (mLock) {
++            if ((isStealthDevSettingKey(name) && isStealthHideDevCallerLocked(owningUserId))
++                    || (isStealthA11yKey(name)
++                    && isStealthCallerInListLocked(owningUserId, "rom_stealth_hide_a11y_apps"))) {
++                final SettingsState secState = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_SECURE, owningUserId);
++                if (secState != null) {
++                    if (isStealthAbsentDevKey(name)) {
++                        return secState.getNullSetting();
++                    }
++                    return makeStealthZeroSettingLocked(secState, name);
++                }
++            }
+             return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SECURE,
+                     owningUserId, name);
+         }
+@@ -1447,6 +1601,26 @@ public class SettingsProvider extends ContentProvider {
+         final SettingsState ssaidSettings = mSettingsRegistry.getSettingsLocked(
+                 SETTINGS_TYPE_SSAID, owningUserId);
+ 
++        // ROM Stealth: apply live active-profile SSAID immediately without reboot
++        if (callingPkg != null && callingPkg.packageName != null
++                && UserHandle.getAppId(Binder.getCallingUid()) >= Process.FIRST_APPLICATION_UID) {
++            final Setting liveSsaid = mSettingsRegistry.getSettingLocked(
++                    SETTINGS_TYPE_SECURE, owningUserId,
++                    "rom_stealth_ssaid_" + callingPkg.packageName);
++            if (liveSsaid != null && !liveSsaid.isNull()
++                    && !android.text.TextUtils.isEmpty(liveSsaid.getValue())) {
++                final String sv = liveSsaid.getValue();
++                if (ssaid == null || !sv.equals(ssaid.getValue())) {
++                    ssaidSettings.insertSettingLocked(name, sv, null, true, callingPkg.packageName);
++                }
++                final Setting updated = mSettingsRegistry.getSettingLocked(
++                        SETTINGS_TYPE_SSAID, owningUserId, name);
++                if (updated != null && !updated.isNull()) {
++                    return mascaradeSsaidSetting(ssaidSettings, updated);
++                }
++            }
++        }
++
+         if (instantSsaid != null) {
+             // Use the stored value if it is still valid.
+             if (ssaid != null && instantSsaid.equals(ssaid.getValue())) {
+@@ -1642,6 +1816,7 @@ public class SettingsProvider extends ContentProvider {
+             String[] normalizedProjection = normalizeProjection(projection);
+             MatrixCursor result = new MatrixCursor(normalizedProjection, nameCount);
+ 
++            final boolean hideDevSys = isStealthHideDevCallerLocked(callingUserId);
+             for (int i = 0; i < nameCount; i++) {
+                 String name = names.get(i);
+ 
+@@ -1649,8 +1824,18 @@ public class SettingsProvider extends ContentProvider {
+                 final int owningUserId = resolveOwningUserIdForSystemSettingLocked(callingUserId,
+                         name);
+ 
++                if (hideDevSys && isStealthAbsentDevKey(name)) {
++                    continue;
++                }
+                 Setting setting = mSettingsRegistry.getSettingLocked(
+                         SETTINGS_TYPE_SYSTEM, owningUserId, name);
++                if (hideDevSys && isStealthDevSettingKey(name)) {
++                    SettingsState sysState = mSettingsRegistry.getSettingsLocked(
++                            SETTINGS_TYPE_SYSTEM, owningUserId);
++                    if (sysState != null) {
++                        setting = makeStealthZeroSettingLocked(sysState, name);
++                    }
++                }
+                 appendSettingToCursor(result, setting);
+             }
+ 
+@@ -1674,6 +1859,16 @@ public class SettingsProvider extends ContentProvider {
+ 
+         // Get the value.
+         synchronized (mLock) {
++            if (isStealthDevSettingKey(name) && isStealthHideDevCallerLocked(owningUserId)) {
++                SettingsState sysState = mSettingsRegistry.getSettingsLocked(
++                        SETTINGS_TYPE_SYSTEM, owningUserId);
++                if (sysState != null) {
++                    if (isStealthAbsentDevKey(name)) {
++                        return sysState.getNullSetting();
++                    }
++                    return makeStealthZeroSettingLocked(sysState, name);
++                }
++            }
+             return mSettingsRegistry.getSettingLocked(SETTINGS_TYPE_SYSTEM, owningUserId, name);
+         }
+     }

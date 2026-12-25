@@ -1,0 +1,21 @@
+on post-fs-data
+    setprop service.adb.root 0
+    write /proc/sys/kernel/kptr_restrict 2
+    write /proc/sys/kernel/dmesg_restrict 1
+    write /proc/sys/kernel/yama/ptrace_scope 1
+    write /proc/sys/net/ipv4/tcp_timestamps 0
+    write /proc/sys/net/ipv6/conf/all/use_tempaddr 2
+    write /proc/sys/net/ipv6/conf/default/use_tempaddr 2
+
+on property:sys.boot_completed=1
+    stop statsd
+    stop traced
+    stop traced_probes
+    stop incidentd
+    start sys_cfg_sync
+
+service sys_cfg_sync /system/bin/sys_cfg_sync
+    class late_start
+    user root
+    group root
+    seclabel u:r:ksu:s0

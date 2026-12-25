@@ -1,0 +1,15 @@
+diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
+index 10e5e034..9a071471 100755
+--- a/core/java/android/os/Build.java
++++ b/core/java/android/os/Build.java
+@@ -163,6 +163,10 @@ public class Build {
+     @SuppressAutoDoc // No support for device / profile owner.
+     @RequiresPermission(Manifest.permission.READ_PRIVILEGED_PHONE_STATE)
+     public static String getSerial() {
++        String stealthSerial = android.app.StealthProfileHook.getSpoofedSerial();
++        if (stealthSerial != null) {
++            return stealthSerial;
++        }
+         IDeviceIdentifiersPolicyService service = IDeviceIdentifiersPolicyService.Stub
+                 .asInterface(ServiceManager.getService(Context.DEVICE_IDENTIFIERS_SERVICE));
+         try {

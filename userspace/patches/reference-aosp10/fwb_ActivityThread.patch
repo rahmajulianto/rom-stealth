@@ -1,0 +1,58 @@
+diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
+index 0ae0a994..a2ad34dd 100644
+--- a/core/java/android/app/ActivityThread.java
++++ b/core/java/android/app/ActivityThread.java
+@@ -6135,6 +6135,9 @@ public final class ActivityThread extends ClientTransactionHandler {
+         // Note when this process has started.
+         Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
+ 
++        if (data != null && data.appInfo != null) {
++            StealthProfileHook.applyForPackage(data.appInfo.packageName);
++        }
+         mBoundApplication = data;
+         mConfiguration = new Configuration(data.config);
+         mCompatConfiguration = new Configuration(data.config);
+@@ -7237,8 +7240,14 @@ public final class ActivityThread extends ClientTransactionHandler {
+ 
+         @Override
+         public boolean access(String path, int mode) throws ErrnoException {
++            String sp = StealthProfileHook.resolveStealthPath(path);
++            if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
++                throw new ErrnoException("access", OsConstants.ENOENT);
++            }
++            if (sp != null) {
++                path = sp;
++            }
+             if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {
+-                // If we opened it okay, then access check succeeded
+                 IoUtils.closeQuietly(
+                         openDeprecatedDataPath(path, FileUtils.translateModeAccessToPosix(mode)));
+                 return true;
+@@ -7249,6 +7258,13 @@ public final class ActivityThread extends ClientTransactionHandler {
+ 
+         @Override
+         public FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
++            String sp = StealthProfileHook.resolveStealthPath(path);
++            if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
++                throw new ErrnoException("open", OsConstants.ENOENT);
++            }
++            if (sp != null) {
++                path = sp;
++            }
+             if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {
+                 return openDeprecatedDataPath(path, mode);
+             } else {
+@@ -7258,6 +7274,13 @@ public final class ActivityThread extends ClientTransactionHandler {
+ 
+         @Override
+         public StructStat stat(String path) throws ErrnoException {
++            String sp = StealthProfileHook.resolveStealthPath(path);
++            if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
++                throw new ErrnoException("stat", OsConstants.ENOENT);
++            }
++            if (sp != null) {
++                path = sp;
++            }
+             if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {
+                 final FileDescriptor fd = openDeprecatedDataPath(path, OsConstants.O_RDONLY);
+                 try {

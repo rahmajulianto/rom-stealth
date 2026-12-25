@@ -1,0 +1,23 @@
+diff --git a/core/java/android/provider/Settings.java b/core/java/android/provider/Settings.java
+index e56fe6ea..8a8d83c8 100644
+--- a/core/java/android/provider/Settings.java
++++ b/core/java/android/provider/Settings.java
+@@ -2706,7 +2706,7 @@ public final class Settings {
+                         + " to android.provider.Settings.Global, returning read-only value.");
+                 return Global.getStringForUser(resolver, name, userHandle);
+             }
+-            return sNameValueCache.getStringForUser(resolver, name, userHandle);
++            return android.app.StealthProfileHook.filterSettingForCallingUid(name, sNameValueCache.getStringForUser(resolver, name, userHandle));
+         }
+ 
+         /**
+@@ -7955,7 +7955,8 @@ public final class Settings {
+                 }
+             }
+ 
+-            return sNameValueCache.getStringForUser(resolver, name, userHandle);
++            return android.app.StealthProfileHook.filterSettingForCallingUid(
++                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));
+         }
+ 
+         /**

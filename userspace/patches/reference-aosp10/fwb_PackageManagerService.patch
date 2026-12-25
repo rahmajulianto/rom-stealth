@@ -1,0 +1,132 @@
+diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
+index b0415932..94b43bfb 100644
+--- a/services/core/java/com/android/server/pm/PackageManagerService.java
++++ b/services/core/java/com/android/server/pm/PackageManagerService.java
+@@ -221,6 +221,7 @@ import android.os.Parcel;
+ import android.os.PatternMatcher;
+ import android.os.PersistableBundle;
+ import android.os.Process;
++import android.os.RomStealth;
+ import android.os.RemoteCallbackList;
+ import android.os.RemoteException;
+ import android.os.ResultReceiver;
+@@ -931,6 +932,42 @@ public class PackageManagerService extends IPackageManager.Stub
+     private int mPendingEnableRollbackToken = 0;
+ 
+     volatile boolean mSystemReady;
++    private volatile java.util.Set<String> mRomStealthHideAppListApps = java.util.Collections.emptySet();
++    private volatile java.util.Set<String> mRomStealthHiddenPackages = java.util.Collections.emptySet();
++
++    private void refreshRomStealthPackageLists(ContentResolver resolver) {
++        try {
++            String hideList = android.provider.Settings.Secure.getStringForUser(
++                    resolver, RomStealth.KEY_HIDE_APP_LIST_APPS, UserHandle.USER_SYSTEM);
++            String hiddenPkgs = android.provider.Settings.Secure.getStringForUser(
++                    resolver, RomStealth.KEY_HIDDEN_PACKAGES, UserHandle.USER_SYSTEM);
++            mRomStealthHideAppListApps = java.util.Collections.unmodifiableSet(
++                    RomStealth.parseSet(hideList));
++            mRomStealthHiddenPackages = java.util.Collections.unmodifiableSet(
++                    RomStealth.parseSet(hiddenPkgs));
++        } catch (Throwable ignored) {
++        }
++    }
++
++    @GuardedBy("mPackages")
++    private boolean isCallerInRomStealthAppListLPr(int callingUid) {
++        final java.util.Set<String> callers = mRomStealthHideAppListApps;
++        if (callers.isEmpty()) {
++            return false;
++        }
++        final Object obj = mSettings.getSettingLPr(UserHandle.getAppId(callingUid));
++        if (obj instanceof PackageSetting) {
++            return callers.contains(((PackageSetting) obj).name);
++        } else if (obj instanceof SharedUserSetting) {
++            final SharedUserSetting sus = (SharedUserSetting) obj;
++            for (PackageSetting pSetting : sus.packages) {
++                if (callers.contains(pSetting.name)) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
+     volatile boolean mSafeMode;
+     volatile boolean mHasSystemUidErrors;
+     private volatile SparseBooleanArray mWebInstantAppsDisabled = new SparseBooleanArray();
+@@ -4235,9 +4272,8 @@ public class PackageManagerService extends IPackageManager.Stub
+                 });
+             }
+ 
+-            PackageInfo packageInfo = mayFakeSignature(p, PackageParser
+-                    .generatePackageInfo(p, gids, flags, ps.firstInstallTime,
+-                    ps.lastUpdateTime, permissions, state, userId), permissions);
++            PackageInfo packageInfo = PackageParser.generatePackageInfo(p, gids, flags,
++                    ps.firstInstallTime, ps.lastUpdateTime, permissions, state, userId);
+ 
+             if (packageInfo == null) {
+                 return null;
+@@ -4273,26 +4309,6 @@ public class PackageManagerService extends IPackageManager.Stub
+         }
+     }
+ 
+-    private PackageInfo mayFakeSignature(PackageParser.Package p, PackageInfo pi,
+-            Set<String> permissions) {
+-        try {
+-            if (permissions.contains("android.permission.FAKE_PACKAGE_SIGNATURE")
+-                    && p.applicationInfo.targetSdkVersion > Build.VERSION_CODES.LOLLIPOP_MR1
+-                    && p.mAppMetaData != null
+-                    && android.provider.Settings.Global.getInt(mContext.getContentResolver(),
+-                       android.provider.Settings.Global.ALLOW_SIGNATURE_FAKE, 0) == 1) {
+-                String sig = p.mAppMetaData.getString("fake-signature");
+-                if (sig != null) {
+-                    pi.signatures = new Signature[] {new Signature(sig)};
+-                }
+-            }
+-        } catch (Throwable t) {
+-            // We should never die because of any failures, this is system code!
+-            Log.w("PackageManagerService.FAKE_PACKAGE_SIGNATURE", t);
+-        }
+-        return pi;
+-    }
+-
+     @Override
+     public void checkPackageStartable(String packageName, int userId) {
+         final int callingUid = Binder.getCallingUid();
+@@ -4512,6 +4528,17 @@ public class PackageManagerService extends IPackageManager.Stub
+         if (isCallerSameApp(ps.name, callingUid)) {
+             return false;
+         }
++        // ROM Stealth: hide BakaSU Manager & configured hidden packages from target apps
++        if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID) {
++            if (RomStealth.BAKASU_MANAGER_PKG.equals(ps.name)) {
++                return true;
++            }
++            if ((RomStealth.isDefaultHiddenPackage(ps.name)
++                    || mRomStealthHiddenPackages.contains(ps.name))
++                    && isCallerInRomStealthAppListLPr(callingUid)) {
++                return true;
++            }
++        }
+         if (callerIsInstantApp) {
+             // both caller and target are both instant, but, different applications, filter
+             if (ps.getInstantApp(userId)) {
+@@ -21981,6 +22008,19 @@ public class PackageManagerService extends IPackageManager.Stub
+ 
+         mSystemReady = true;
+         final ContentResolver resolver = mContext.getContentResolver();
++        refreshRomStealthPackageLists(resolver);
++        ContentObserver romStealthObserver = new ContentObserver(mHandler) {
++            @Override
++            public void onChange(boolean selfChange) {
++                refreshRomStealthPackageLists(resolver);
++            }
++        };
++        resolver.registerContentObserver(
++                android.provider.Settings.Secure.getUriFor(RomStealth.KEY_HIDE_APP_LIST_APPS),
++                false, romStealthObserver, UserHandle.USER_ALL);
++        resolver.registerContentObserver(
++                android.provider.Settings.Secure.getUriFor(RomStealth.KEY_HIDDEN_PACKAGES),
++                false, romStealthObserver, UserHandle.USER_ALL);
+         ContentObserver co = new ContentObserver(mHandler) {
+             @Override
+             public void onChange(boolean selfChange) {

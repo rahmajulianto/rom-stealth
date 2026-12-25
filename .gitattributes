@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.apk binary
+*.png binary
+*.jpg binary
+*.db text eol=lf
+*.patch text eol=lf
+*.sh text eol=lf
+*.rc text eol=lf
+native/sys_cfg_ctl text eol=lf
+native/sys_cfg_sync text eol=lf

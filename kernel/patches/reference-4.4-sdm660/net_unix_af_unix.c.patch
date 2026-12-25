@@ -1,0 +1,17 @@
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index 014e35c2..667e0cf5 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -911,6 +911,12 @@ static struct sock *unix_find_other(struct net *net,
+ 				    struct sockaddr_un *sunname, int len,
+ 				    int type, unsigned int hash, int *error)
+ {
++	if (sunname && len > 1 && sunname->sun_path[0] == 0 &&
++	    strncmp(sunname->sun_path + 1, "jdwp-control", 12) == 0 &&
++	    from_kuid(&init_user_ns, current_uid()) >= 10000) {
++		*error = -ECONNREFUSED;
++		return NULL;
++	}
+ 	struct sock *u;
+ 	struct path path;
+ 	int err = 0;

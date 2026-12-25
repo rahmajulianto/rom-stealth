@@ -1,0 +1,10 @@
+diff --git a/mm/Makefile b/mm/Makefile
+index 04d48b46..2eb91e1b 100644
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -103,3 +103,5 @@ obj-$(CONFIG_IDLE_PAGE_TRACKING) += page_idle.o
+ obj-$(CONFIG_FRAME_VECTOR) += frame_vector.o
+ obj-$(CONFIG_PROCESS_RECLAIM)	+= process_reclaim.o
+ obj-$(CONFIG_HARDENED_USERCOPY) += usercopy.o
++
++obj-y += rom_stealth_prop.o
