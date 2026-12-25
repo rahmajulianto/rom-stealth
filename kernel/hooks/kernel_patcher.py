@@ -508,7 +508,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..5.10-show_stat-btime",
                     '\tseq_printf(p,\n\t\t"\\nctxt %llu\\n"\n\t\t"btime %lu\\n"\n\t\t"processes %lu\\n"\n\t\t"procs_running %lu\\n"\n\t\t"procs_blocked %lu\\n",\n\t\tnr_context_switches(),\n\t\t(unsigned long)jif,',
-                    '\t{\n\t\tunsigned long _bt = (unsigned long)jif;\n\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\tif (_suid >= 10000) {\n\t\t\ts64 _off = stealth_lookup_uptime_off(_suid);\n\t\t\tif (_off > 0 && _bt > (unsigned long)_off) _bt -= (unsigned long)_off;\n\t\t}\n\t\tseq_printf(p,\n\t\t\t"\\nctxt %llu\\n"\n\t\t\t"btime %lu\\n"\n\t\t\t"processes %lu\\n"\n\t\t\t"procs_running %lu\\n"\n\t\t\t"procs_blocked %lu\\n",\n\t\t\tnr_context_switches(),\n\t\t\t_bt,',
+                    '\t{\n\t\tunsigned long _bt = (unsigned long)jif;\n\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\tif (_suid >= 10000) {\n\t\t\tlong _off = 0;\n\t\t\tif (stealth_lookup_uptime_off(_suid, &_off) && _off > 0 && _bt > (unsigned long)_off)\n\t\t\t\t_bt -= (unsigned long)_off;\n\t\t}\n\t\tseq_printf(p,\n\t\t\t"\\nctxt %llu\\n"\n\t\t\t"btime %lu\\n"\n\t\t\t"processes %lu\\n"\n\t\t\t"procs_running %lu\\n"\n\t\t\t"procs_blocked %lu\\n",\n\t\t\tnr_context_switches(),\n\t\t\t_bt,',
                 ),
             ],
             dry_run=dry_run,
