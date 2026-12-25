@@ -109,7 +109,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_ApplicationPackageManager.patch",
     ))
 
-    # 4. Build.java: getSerial()
+    # 4. Build.java: getSerial() & getRadioVersion()
     bld = fwb / "core/java/android/os/Build.java"
     res.append(apply_anchor_variants(
         bld,
@@ -120,6 +120,20 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 "aosp10..14-getSerial",
                 "    public static String getSerial() {\n        IDeviceIdentifiersPolicyService service =",
                 "    public static String getSerial() {\n        String stealthSerial = android.app.StealthProfileHook.getSpoofedSerial();\n        if (stealthSerial != null) {\n            return stealthSerial;\n        }\n        IDeviceIdentifiersPolicyService service =",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/fwb_Build.patch",
+    ))
+    res.append(apply_anchor_variants(
+        bld,
+        "framework.Build.getRadioVersion",
+        "StealthProfileHook.getSpoofedRadioVersion()",
+        [
+            (
+                "aosp10..14-getRadioVersion",
+                "    public static String getRadioVersion() {\n        String propVal = SystemProperties.get(TelephonyProperties.PROPERTY_BASEBAND_VERSION);",
+                "    public static String getRadioVersion() {\n        String stealthRadio = android.app.StealthProfileHook.getSpoofedRadioVersion();\n        if (stealthRadio != null) {\n            return stealthRadio;\n        }\n        String propVal = SystemProperties.get(TelephonyProperties.PROPERTY_BASEBAND_VERSION);",
             ),
         ],
         dry_run=dry_run,
@@ -220,6 +234,20 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
     ))
+    res.append(apply_anchor_variants(
+        tm,
+        "framework.TelephonyManager.getAllCellInfo",
+        "StealthProfileHook.shouldIsolateScans()",
+        [
+            (
+                "aosp10-getAllCellInfo",
+                "    public List<CellInfo> getAllCellInfo() {\n        try {",
+                "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
+    ))
 
     # 8. AccountManager.java
     am = fwb / "core/java/android/accounts/AccountManager.java"
@@ -238,9 +266,22 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_AccountManager.patch",
     ))
 
-    # 9. WifiInfo.java: per-profile isolated BSSID & MAC address
+    # 9. WifiInfo.java: per-profile isolated SSID, BSSID & MAC address
     wi = fwb / "wifi/java/android/net/wifi/WifiInfo.java"
     if wi.is_file():
+        res.append(apply_anchor_variants(
+            wi,
+            "framework.WifiInfo.getSSID",
+            "StealthProfileHook.getSpoofedWifiSsid()",
+            [
+                (
+                    "aosp10..12-getSSID",
+                    "    public String getSSID() {\n        if (mWifiSsid != null) {",
+                    "    public String getSSID() {\n        String ss = android.app.StealthProfileHook.getSpoofedWifiSsid();\n        if (ss != null && mWifiSsid != null) return ss;\n        if (mWifiSsid != null) {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
         res.append(apply_anchor_variants(
             wi,
             "framework.WifiInfo.getBSSID",
@@ -263,6 +304,119 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                     "aosp10..12-getMacAddress",
                     "    public String getMacAddress() {\n        return mMacAddress;\n    }",
                     "    public String getMacAddress() {\n        String sm = android.app.StealthProfileHook.getSpoofedWifiMac();\n        if (sm != null) return sm;\n        return mMacAddress;\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 10. WifiManager.java: isolate nearby AP scan results for spoofed profiles
+    wm = fwb / "wifi/java/android/net/wifi/WifiManager.java"
+    if wm.is_file():
+        res.append(apply_anchor_variants(
+            wm,
+            "framework.WifiManager.getScanResults",
+            "StealthProfileHook.shouldIsolateScans()",
+            [
+                (
+                    "aosp10-getScanResults",
+                    "    public List<ScanResult> getScanResults() {\n        android.util.SeempLog.record(55);",
+                    "    public List<ScanResult> getScanResults() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        android.util.SeempLog.record(55);",
+                ),
+                (
+                    "aosp10-clean-getScanResults",
+                    "    public List<ScanResult> getScanResults() {\n        try {",
+                    "    public List<ScanResult> getScanResults() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 11. KeyguardManager.java: prevent DeviceNotSecure (30006) on unlocked test devices
+    km = fwb / "core/java/android/app/KeyguardManager.java"
+    if km.is_file():
+        res.append(apply_anchor_variants(
+            km,
+            "framework.KeyguardManager.isDeviceSecure",
+            "StealthProfileHook.shouldForceDeviceSecure()",
+            [
+                (
+                    "aosp10..12-isDeviceSecure",
+                    "    public boolean isDeviceSecure() {\n        return isDeviceSecure(mContext.getUserId());\n    }",
+                    "    public boolean isDeviceSecure() {\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        return isDeviceSecure(mContext.getUserId());\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            km,
+            "framework.KeyguardManager.isKeyguardSecure",
+            "StealthProfileHook.shouldForceDeviceSecure()",
+            [
+                (
+                    "aosp10..12-isKeyguardSecure",
+                    "    public boolean isKeyguardSecure() {\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());",
+                    "    public boolean isKeyguardSecure() {\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 12. Sensor.java: normalize QTI vendor string when spoofed to non-Qualcomm brand
+    sn = fwb / "core/java/android/hardware/Sensor.java"
+    if sn.is_file():
+        res.append(apply_anchor_variants(
+            sn,
+            "framework.Sensor.getVendor",
+            "StealthProfileHook.getSpoofedSensorVendor(",
+            [
+                (
+                    "aosp10..14-getVendor",
+                    "    public String getVendor() {\n        return mVendor;\n    }",
+                    "    public String getVendor() {\n        return android.app.StealthProfileHook.getSpoofedSensorVendor(mVendor);\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 13. MediaDrm.java + android_media_MediaDrm.cpp: per-profile Widevine deviceUniqueId & L1
+    md_j = fwb / "media/java/android/media/MediaDrm.java"
+    md_c = fwb / "media/jni/android_media_MediaDrm.cpp"
+    if md_j.is_file() and md_c.is_file():
+        res.append(apply_anchor_variants(
+            md_j,
+            "framework.MediaDrm.java",
+            "StealthProfileHook.getSpoofedWidevineId()",
+            [
+                (
+                    "aosp10-MediaDrm-wrappers",
+                    "    public native String getPropertyString(@NonNull String propertyName);",
+                    "    public String getPropertyString(@NonNull String propertyName) {\n        return android.app.StealthProfileHook.getSpoofedDrmPropertyString(propertyName, native_getPropertyString(propertyName));\n    }\n    private native String native_getPropertyString(@NonNull String propertyName);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            md_j,
+            "framework.MediaDrm.java.bytes",
+            "native_getPropertyByteArray(",
+            [
+                (
+                    "aosp10-MediaDrm-bytes",
+                    "    public native byte[] getPropertyByteArray(String propertyName);",
+                    "    public byte[] getPropertyByteArray(String propertyName) {\n        if (\"deviceUniqueId\".equals(propertyName)) {\n            byte[] sw = android.app.StealthProfileHook.getSpoofedWidevineId();\n            if (sw != null) return sw;\n        }\n        return native_getPropertyByteArray(propertyName);\n    }\n    private native byte[] native_getPropertyByteArray(String propertyName);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            md_c,
+            "framework.MediaDrm.jni",
+            '"native_getPropertyByteArray"',
+            [
+                (
+                    "aosp10-MediaDrm-jni-table",
+                    '    { "getPropertyString", "(Ljava/lang/String;)Ljava/lang/String;",\n      (void *)android_media_MediaDrm_getPropertyString },\n    { "getPropertyByteArray", "(Ljava/lang/String;)[B",\n      (void *)android_media_MediaDrm_getPropertyByteArray },',
+                    '    { "native_getPropertyString", "(Ljava/lang/String;)Ljava/lang/String;",\n      (void *)android_media_MediaDrm_getPropertyString },\n    { "native_getPropertyByteArray", "(Ljava/lang/String;)[B",\n      (void *)android_media_MediaDrm_getPropertyByteArray },',
                 ),
             ],
             dry_run=dry_run,

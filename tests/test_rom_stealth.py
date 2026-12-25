@@ -198,7 +198,8 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     )
     _write(
         fwb / "core/java/android/os/Build.java",
-        "    public static String getSerial() {\n        IDeviceIdentifiersPolicyService service = null;\n    }\n",
+        "    public static String getSerial() {\n        IDeviceIdentifiersPolicyService service = null;\n    }\n"
+        "    public static String getRadioVersion() {\n        String propVal = SystemProperties.get(TelephonyProperties.PROPERTY_BASEBAND_VERSION);\n        return propVal;\n    }\n",
     )
     _write(
         fwb / "core/java/android/os/SystemProperties.java",
@@ -216,7 +217,8 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     _write(
         fwb / "telephony/java/android/telephony/TelephonyManager.java",
         "    public String getImei(int slotIndex) {\n        ITelephony telephony = getITelephony();\n    }\n"
-        "    public String getMeid(int slotIndex) {\n        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());\n        } catch (Exception e) { return null; }\n    }\n",
+        "    public String getMeid(int slotIndex) {\n        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());\n        } catch (Exception e) { return null; }\n    }\n"
+        "    public List<CellInfo> getAllCellInfo() {\n        try {\n            return null;\n        } catch (Exception e) { return null; }\n    }\n",
     )
     _write(
         fwb / "core/java/android/accounts/AccountManager.java",
@@ -224,7 +226,28 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     )
     _write(
         fwb / "wifi/java/android/net/wifi/WifiInfo.java",
-        "public class WifiInfo {\n    public String getBSSID() {\n        return mBSSID;\n    }\n    public String getMacAddress() {\n        return mMacAddress;\n    }\n}\n",
+        "public class WifiInfo {\n    public String getSSID() {\n        if (mWifiSsid != null) {\n            return mWifiSsid.toString();\n        }\n        return null;\n    }\n    public String getBSSID() {\n        return mBSSID;\n    }\n    public String getMacAddress() {\n        return mMacAddress;\n    }\n}\n",
+    )
+    _write(
+        fwb / "wifi/java/android/net/wifi/WifiManager.java",
+        "public class WifiManager {\n    public List<ScanResult> getScanResults() {\n        android.util.SeempLog.record(55);\n        return null;\n    }\n}\n",
+    )
+    _write(
+        fwb / "core/java/android/app/KeyguardManager.java",
+        "public class KeyguardManager {\n    public boolean isDeviceSecure() {\n        return isDeviceSecure(mContext.getUserId());\n    }\n"
+        "    public boolean isKeyguardSecure() {\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());\n        } catch (Exception e) { return false; }\n    }\n}\n",
+    )
+    _write(
+        fwb / "core/java/android/hardware/Sensor.java",
+        "public class Sensor {\n    public String getVendor() {\n        return mVendor;\n    }\n}\n",
+    )
+    _write(
+        fwb / "media/java/android/media/MediaDrm.java",
+        "public class MediaDrm {\n    public native String getPropertyString(@NonNull String propertyName);\n    public native byte[] getPropertyByteArray(String propertyName);\n}\n",
+    )
+    _write(
+        fwb / "media/jni/android_media_MediaDrm.cpp",
+        'static const JNINativeMethod gMethods[] = {\n    { "getPropertyString", "(Ljava/lang/String;)Ljava/lang/String;",\n      (void *)android_media_MediaDrm_getPropertyString },\n    { "getPropertyByteArray", "(Ljava/lang/String;)[B",\n      (void *)android_media_MediaDrm_getPropertyByteArray },\n};\n',
     )
     _write(
         fwb / "packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java",

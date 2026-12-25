@@ -39,7 +39,11 @@ public final class StealthProfileHook {
     private static volatile String sSubscriberId = null;
     private static volatile String sWifiMac = null;
     private static volatile String sWifiBssid = null;
+    private static volatile String sWifiSsid = null;
     private static volatile String sSpoofedModel = null;
+    private static volatile String sSpoofedMfg = null;
+    private static volatile String sRadioVersion = null;
+    private static volatile byte[] sWidevineId = null;
     private static final Map<String, String> sProps = new HashMap<>();
 
     private static native int nativeApplyConfig(String confPath);
@@ -81,6 +85,43 @@ public final class StealthProfileHook {
 
     public static String getSpoofedWifiBssid() {
         return (sEnrolled && !sStock) ? sWifiBssid : null;
+    }
+
+    public static String getSpoofedWifiSsid() {
+        return (sEnrolled && !sStock) ? sWifiSsid : null;
+    }
+
+    public static byte[] getSpoofedWidevineId() {
+        return (sEnrolled && !sStock && sWidevineId != null) ? sWidevineId.clone() : null;
+    }
+
+    public static String getSpoofedDrmPropertyString(String propertyName, String orig) {
+        if (!sEnrolled || sStock || propertyName == null) return orig;
+        if ("securityLevel".equals(propertyName)) return "L1";
+        return orig;
+    }
+
+    public static String getSpoofedSensorVendor(String orig) {
+        if (!sEnrolled || sStock || orig == null || TextUtils.isEmpty(sSpoofedMfg)) return orig;
+        String low = orig.toLowerCase(java.util.Locale.US);
+        boolean tgtQcom = "xiaomi".equals(sTargetBrandLow) || "redmi".equals(sTargetBrandLow) || "poco".equals(sTargetBrandLow);
+        if (!tgtQcom && (low.equals("qti") || low.contains("qualcomm"))) {
+            if ("samsung".equals(sTargetBrandLow)) return "Samsung Electronics";
+            return sSpoofedMfg;
+        }
+        return orig;
+    }
+
+    public static String getSpoofedRadioVersion() {
+        return (sEnrolled && !sStock && !TextUtils.isEmpty(sRadioVersion)) ? sRadioVersion : null;
+    }
+
+    public static boolean shouldIsolateScans() {
+        return sEnrolled && !sStock;
+    }
+
+    public static boolean shouldForceDeviceSecure() {
+        return sEnrolled;
     }
 
     public static String resolveStealthPath(String path) {
@@ -537,6 +578,39 @@ public final class StealthProfileHook {
         return String.format(java.util.Locale.US, "%02x:%02x:%02x:%02x:%02x:%02x", b0, b1, b2, b3, b4, b5);
     }
 
+    private static String buildWifiSsid(String seed) {
+        String[] prefixes = new String[] { "IndiHome_", "Biznet_", "MyRepublic_", "HomeWiFi_", "TP-Link_" };
+        int h = 0x811c9dc5;
+        if (seed != null) {
+            for (int i = 0; i < seed.length(); i++) {
+                h = (h ^ (seed.charAt(i) & 0xff)) * 0x01000193;
+            }
+        }
+        int idx = Math.abs(h) % prefixes.length;
+        int num = 1000 + (Math.abs(h >>> 8) % 9000);
+        return "\"" + prefixes[idx] + num + "\"";
+    }
+
+    private static byte[] buildWidevineId(String seed) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return md.digest(("rom_stealth_wv|" + (seed != null ? seed : "0")).getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String computeRadioForBrand(String bLow, String device) {
+        if ("samsung".equals(bLow)) return "A556EXXU1AXB1,A556EXXU1AXB1";
+        if ("google".equals(bLow)) return "g5300q-230927-231109-B-11085199";
+        if ("oppo".equals(bLow) || "realme".equals(bLow) || "oneplus".equals(bLow)) {
+            return "Q_V1_P14,Q_V1_P14";
+        }
+        if ("vivo".equals(bLow) || "iqoo".equals(bLow)) return "MPSS.HI.4.3.c2-00112";
+        if ("huawei".equals(bLow) || "honor".equals(bLow)) return "21C20B369S000C000";
+        return null;
+    }
+
     private static void writeFallbackSpoofBuildProp(String confPath) {
         try {
             int sl = confPath.lastIndexOf('/');
@@ -621,7 +695,11 @@ public final class StealthProfileHook {
         sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
         sWifiMac = buildLocalMac(idSeed, 5);
         sWifiBssid = buildLocalMac(idSeed, 6);
+        sWifiSsid = buildWifiSsid(idSeed);
+        sWidevineId = buildWidevineId(idSeed);
         sSpoofedModel = !TextUtils.isEmpty(model) ? model : null;
+        sSpoofedMfg = !TextUtils.isEmpty(mfg) ? mfg : brand;
+        sRadioVersion = computeRadioForBrand(bLow, device);
 
         synchronized (sProps) {
             if (!TextUtils.isEmpty(brand)) {
