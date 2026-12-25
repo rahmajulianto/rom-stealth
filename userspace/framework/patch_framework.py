@@ -206,6 +206,21 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
     ))
 
+    res.append(apply_anchor_variants(
+        tm,
+        "framework.TelephonyManager.getMeid",
+        'meid.matches("^0+$")',
+        [
+            (
+                "aosp10-getMeid-zero-guard",
+                "        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());",
+                "        try {\n            String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName());\n            if (meid != null && meid.matches(\"^0+$\")) return null;\n            return meid;",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
+    ))
+
     # 8. AccountManager.java
     am = fwb / "core/java/android/accounts/AccountManager.java"
     res.append(apply_anchor_variants(
@@ -223,6 +238,36 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_AccountManager.patch",
     ))
 
+    # 9. WifiInfo.java: per-profile isolated BSSID & MAC address
+    wi = fwb / "wifi/java/android/net/wifi/WifiInfo.java"
+    if wi.is_file():
+        res.append(apply_anchor_variants(
+            wi,
+            "framework.WifiInfo.getBSSID",
+            "StealthProfileHook.getSpoofedWifiBssid()",
+            [
+                (
+                    "aosp10..12-getBSSID",
+                    "    public String getBSSID() {\n        return mBSSID;\n    }",
+                    "    public String getBSSID() {\n        String sb = android.app.StealthProfileHook.getSpoofedWifiBssid();\n        if (sb != null && mBSSID != null) return sb;\n        return mBSSID;\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            wi,
+            "framework.WifiInfo.getMacAddress",
+            "StealthProfileHook.getSpoofedWifiMac()",
+            [
+                (
+                    "aosp10..12-getMacAddress",
+                    "    public String getMacAddress() {\n        return mMacAddress;\n    }",
+                    "    public String getMacAddress() {\n        String sm = android.app.StealthProfileHook.getSpoofedWifiMac();\n        if (sm != null) return sm;\n        return mMacAddress;\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
@@ -237,5 +282,6 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "core/java/android/os/SystemProperties.java", "framework.SystemProperties", "filterSystemProperty"),
         audit_marker(fwb / "core/java/android/provider/Settings.java", "framework.Settings", "filterSettingForCallingUid"),
         audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager", "getSpoofedImei"),
+        audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getMeid", 'meid.matches("^0+$")'),
         audit_marker(fwb / "core/java/android/accounts/AccountManager.java", "framework.AccountManager", "filterAccounts"),
     ]

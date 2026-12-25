@@ -461,6 +461,23 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         reference_patch=f"{REF_DIR}/arch_arm64_kernel_cpuinfo.c.patch",
     ))
 
+    # 12. drivers/char/random.c: per-UID /proc/sys/kernel/random/boot_id isolation
+    rand_c = kdir / "drivers/char/random.c"
+    res.append(_add_include(rand_c, "kernel.boot_id", "#include <linux/rom_stealth.h>", ["#include <linux/random.h>", "#include <linux/utsname.h>"], dry_run))
+    res.append(apply_anchor_variants(
+        rand_c,
+        "kernel.boot_id.proc_do_uuid",
+        "stealth_lookup_boot_id(",
+        [
+            (
+                "linux-4.4..5.15-proc_do_uuid",
+                "\tuuid = table->data;\n\tif (!uuid) {\n\t\tuuid = tmp_uuid;",
+                "\tuuid = table->data;\n\tif (uuid == sysctl_bootid) {\n\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\tchar _bid[48];\n\t\tif (_suid >= 10000 && stealth_lookup_boot_id(_suid, _bid, sizeof(_bid)) && strlen(_bid) >= 32) {\n\t\t\tsnprintf((char *)buf, sizeof(buf), \"%.8s-%.4s-4%.3s-8%.3s-%.12s\",\n\t\t\t\t _bid, _bid + 8, _bid + 12, _bid + 16, _bid + 20);\n\t\t\tfake_table.data = buf;\n\t\t\tfake_table.maxlen = sizeof(buf);\n\t\t\treturn proc_dostring(&fake_table, write, buffer, lenp, ppos);\n\t\t}\n\t}\n\tif (!uuid) {\n\t\tuuid = tmp_uuid;",
+            ),
+        ],
+        dry_run=dry_run,
+    ))
+
     return res
 
 

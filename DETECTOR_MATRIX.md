@@ -2,17 +2,20 @@
 
 This matrix records the exact detector checks verified live on Xiaomi Redmi Note 7 (`lavender`, serial `ea62716`) running NusantaraProject LTS Android 10 (`v21b` / `v22`, Linux `4.4.247-perf`), along with the module responsible for each check.
 
-## Live Baseline Summary (`v23` Unified Leak-Fix Build)
+## Live Baseline Summary (`v24` Unified Target-Hardened Build)
 
-- **Duck Detector (`com.eltavine.duckdetector`, `2026.12.25-ae243daae307`)**: `22` cards scanned, **`0` software Danger**, **`0` Warning** (when no hidden background app UID is queried; `kernel/sys.c` `getpriority(PRIO_USER)` hook added in repo to close the active-background-UID side-channel permanently), `8` Clear, `13` Info, and **`1` hardware TEE Danger** (`Bootloader`, unlocked hardware `RootOfTrust` signed by Google TEE key).
 - **VD Infos (`ru.vd171.vdinfos.compat` v2.28, 1119 probes)**:
-  - Default Stock profile on `lavender` (`v23`, auto-detected `Redmi Note 7` / `lavender`): dropped from `9` divergences (`v22`) down to **`7` divergences** (`445` match):
-    - `prop:enum_vs_getprop`: **`24` missing -> `0` missing (`MATCH`)** after fixing shmem `i_uid = GLOBAL_ROOT_UID` and `SystemProperties::Foreach`.
+  - Default Stock profile on `lavender` (`v24`, auto-detected `Redmi Note 7` / `lavender`): dropped from `9` divergences (`v22`) -> `7` (`v23`) -> **`5` divergences** (`446` match), with **`0` divergences across all 13 primary categories** (`Identity` 123, `Fingerprint` 16, `Telephony / RIL` 48, `Network` 53, `Locale / Time` 3, `Boot / Kernel` 48, `Build / ROM` 261, `Hardware` 57, `Display` 3, `Sensors` 2, `Media / DRM` 3, `Storage`, `Process` 15):
+    - `prop:enum_vs_getprop`: **`24` missing -> `0` missing (`MATCH`)** (`i_uid = GLOBAL_ROOT_UID` + `SystemProperties::Foreach`).
     - `integrity:rom_identity`: **`LEAK: ro.bootloader=unknown` -> `clean` (`MATCH`)** (`lavender-QKQ1.190910.002`).
     - `integrity:otacerts_signing_key`: **`O=NusantaraLTS, CN=admsoloraya` -> `O=Xiaomi Inc., OU=MIUI, CN=MIUI` (`MATCH`)**.
     - `query:receivers`: **`org.lineageos.settings.doze` -> `0` Lineage receivers**.
-  - Remaining `7` divergences on default stock profile are non-ROM-Stealth boundaries: `3` hardware TEE unlocked Bootloader (`attest:device_locked`, `attest:verified_boot_state`, `integrity:boot_triad_coherence`), `1` API-29 Bionic `nosym` for `statx`/`newfstatat` (`integrity:root_dirs_present`), `1` stock Android 10 ART JIT mapping (`integrity:heap_hook_xref` observed even with `libandroid_prop_compat.so` unloaded), `1` installed detector package (`integrity:detector_apps`), and `1` stock dual-mode modem zero MEID (`id:meid`).
-- **Live Zero-Reboot Multi-Profile Switch (`v22` / `v23`)**: switching `VD Infos` between `test_p2` and `trerewook` switched `Android ID` (`992f992e925cdf9f` <-> `7acdea9521a8885b`), `IMEI` (`358476312877517` <-> `865219051702926`), `IMSI` (`510105394051553` <-> `510108287156405`), and isolated `/data/data` without rebooting.
+    - `id:meid`: dummy all-zero modem MEID (`00000000000000`) normalized to `null` in `TelephonyManager.getMeid()`.
+  - Remaining `5` divergences are non-ROM-Stealth boundaries (`3` hardware TEE unlocked Bootloader, `1` API-29 Bionic `statx`/`newfstatat` `nosym`, `1` installed detector package vs SELinux-blocked `pm`).
+- **Duck Detector (`com.eltavine.duckdetector`, `2026.12.25-ae243daae307`)**: `22` cards scanned, **`0` software Danger**, **`0` Warning** (note: when a hidden app process like `StealthProfiles` is actively alive in memory, ensure `sys_cfg_ctl sync-kernel` has synced its UID into `g_hidden_appids` for the `getpriority(PRIO_USER)` kernel hook), `8` Clear, `13` Info, and **`1` hardware TEE Danger** (`Bootloader`).
+- **Multi-Target Isolation Coverage (Grab `libsafexEx.so`, TikTok/Tokopedia `libmetasec_ov`/`libbdsword`, Shopee `AndroidDeviceProfile`, KuySpoof 27)**:
+  - All 11 `su` binary paths blocked in kernel `rom_stealth_is_blocked_name()`.
+  - Per-profile kernel `/proc/sys/kernel/random/boot_id` isolation (`drivers/char/random.c`), `WifiInfo` (`getBSSID`/`getMacAddress`), `Settings.Global`/`Secure` (`device_name`, `bluetooth_name`, `bluetooth_address`), `MediaDrm` `deviceUniqueId`, `AndroidKeyStore`, instant live SSAID, and expanded `/sdcard/` hidden UDID directory cleanup (`HIDDEN_PATS`).
 
 ## Duck Detector 22-Card Matrix
 

@@ -16,7 +16,7 @@ SSAID_XML="/data/system/users/0/settings_ssaid.xml"
 DEVICES_DB="/system/etc/stealth_devices.db"
 
 BACKUP_ROOT="/sdcard/StealthBackups"
-HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .utdid* .umeng* .cuid* .turing* .push_deviceid"
+HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .face .mixplorer .utdid* .umeng* .cuid* .turing* .push_deviceid"
 
 mkdir -p "$STORE" "$PUB"
 chmod 700 "$STORE" "$PUB" 2>/dev/null

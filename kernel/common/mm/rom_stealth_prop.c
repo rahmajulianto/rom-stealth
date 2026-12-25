@@ -385,6 +385,12 @@ bool rom_stealth_is_blocked_name(const char __user *filename)
 	    strcmp(buf, "/system/xbin/su") == 0 ||
 	    strcmp(buf, "/data/local/xbin/su") == 0 ||
 	    strcmp(buf, "/data/local/bin/su") == 0 ||
+	    strcmp(buf, "/data/local/su") == 0 ||
+	    strcmp(buf, "/system/sd/xbin/su") == 0 ||
+	    strcmp(buf, "/system/bin/failsafe/su") == 0 ||
+	    strcmp(buf, "/su/bin/su") == 0 ||
+	    strcmp(buf, "/vendor/bin/su") == 0 ||
+	    strcmp(buf, "/odm/bin/su") == 0 ||
 	    strcmp(buf, "/system/app/Superuser.apk") == 0)
 		return true;
 	return false;

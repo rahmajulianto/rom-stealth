@@ -137,6 +137,12 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "\tif (!arch_read_hardware_id)\n\t\tseq_printf(m, \"Hardware\\t: %s\\n\", machine_name);\n"
         "\telse\n\t\tseq_printf(m, \"Hardware\\t: %s\\n\", arch_read_hardware_id());\n\treturn 0;\n}\n",
     )
+    _write(
+        kdir / "drivers/char/random.c",
+        "#include <linux/random.h>\n"
+        "static int proc_do_uuid(struct ctl_table *table, int write, void __user *buffer, size_t *lenp, loff_t *ppos) {\n"
+        "\tuuid = table->data;\n\tif (!uuid) {\n\t\tuuid = tmp_uuid;\n\t}\n\treturn 0;\n}\n",
+    )
 
     # Userspace fixtures
     _write(
@@ -209,11 +215,16 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     )
     _write(
         fwb / "telephony/java/android/telephony/TelephonyManager.java",
-        "    public String getImei(int slotIndex) {\n        ITelephony telephony = getITelephony();\n    }\n",
+        "    public String getImei(int slotIndex) {\n        ITelephony telephony = getITelephony();\n    }\n"
+        "    public String getMeid(int slotIndex) {\n        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());\n        } catch (Exception e) { return null; }\n    }\n",
     )
     _write(
         fwb / "core/java/android/accounts/AccountManager.java",
         "return mService.getAccountsForPackage(packageName, uid, mContext.getOpPackageName());\n",
+    )
+    _write(
+        fwb / "wifi/java/android/net/wifi/WifiInfo.java",
+        "public class WifiInfo {\n    public String getBSSID() {\n        return mBSSID;\n    }\n    public String getMacAddress() {\n        return mMacAddress;\n    }\n}\n",
     )
     _write(
         fwb / "packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java",
@@ -455,10 +466,10 @@ class RomStealthTests(unittest.TestCase):
             self.assertEqual(env.servicemanager_kind, "cpp-a11+")
             self.assertEqual(env.pms_kind, "computer-a13+")
 
-            # Kernel 5.10 adapts automatically on all files present (cpuinfo missing on mainline 5.10 fixture)
+            # Kernel 5.10 adapts automatically on all files present (cpuinfo/random optional in minimal 5.10 fixture)
             k_res = apply_kernel(env, dry_run=False)
-            non_cpuinfo = [r for r in k_res if "cpuinfo" not in r.component]
-            bad = [r for r in non_cpuinfo if r.status not in ("APPLIED", "ALREADY")]
+            non_opt = [r for r in k_res if "cpuinfo" not in r.component and "boot_id" not in r.component]
+            bad = [r for r in non_opt if r.status not in ("APPLIED", "ALREADY")]
             self.assertEqual(bad, [], f"Kernel 5.10 adaptive failures: {bad}")
 
             # C++ ServiceManager.cpp adapts automatically

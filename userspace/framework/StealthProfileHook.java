@@ -37,6 +37,9 @@ public final class StealthProfileHook {
     private static volatile String sImei1 = null;
     private static volatile String sSimSerial = null;
     private static volatile String sSubscriberId = null;
+    private static volatile String sWifiMac = null;
+    private static volatile String sWifiBssid = null;
+    private static volatile String sSpoofedModel = null;
     private static final Map<String, String> sProps = new HashMap<>();
 
     private static native int nativeApplyConfig(String confPath);
@@ -70,6 +73,14 @@ public final class StealthProfileHook {
 
     public static String getSpoofedSubscriberId() {
         return (sEnrolled && !sStock) ? sSubscriberId : null;
+    }
+
+    public static String getSpoofedWifiMac() {
+        return (sEnrolled && !sStock) ? sWifiMac : null;
+    }
+
+    public static String getSpoofedWifiBssid() {
+        return (sEnrolled && !sStock) ? sWifiBssid : null;
     }
 
     public static String resolveStealthPath(String path) {
@@ -106,6 +117,13 @@ public final class StealthProfileHook {
         }
         if ("android_id".equals(name) && sSsaid != null && !sSsaid.isEmpty()) {
             return sSsaid;
+        }
+        if (!sStock && !TextUtils.isEmpty(sSpoofedModel) &&
+                ("device_name".equals(name) || "bluetooth_name".equals(name))) {
+            return sSpoofedModel;
+        }
+        if (!sStock && !TextUtils.isEmpty(sWifiMac) && "bluetooth_address".equals(name)) {
+            return sWifiMac;
         }
         if ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
             "development_settings_enabled".equals(name) || "mock_location".equals(name) ||
@@ -500,6 +518,25 @@ public final class StealthProfileHook {
         return sb.substring(0, totalLen);
     }
 
+    private static String buildLocalMac(String seed, int salt) {
+        int h1 = 0x811c9dc5 ^ (salt * 0x9e3779b9);
+        int h2 = 0x27d4eb2d ^ (salt * 0x85ebca6b);
+        if (seed != null) {
+            for (int i = 0; i < seed.length(); i++) {
+                int ch = seed.charAt(i) & 0xff;
+                h1 = (h1 ^ ch) * 0x01000193;
+                h2 = (h2 ^ (ch + i)) * 0x5bd1e995;
+            }
+        }
+        int b0 = ((h1 & 0xFC) | 0x02) & 0xFE; // locally-administered unicast MAC
+        int b1 = (h1 >>> 8) & 0xFF;
+        int b2 = (h1 >>> 16) & 0xFF;
+        int b3 = (h2) & 0xFF;
+        int b4 = (h2 >>> 8) & 0xFF;
+        int b5 = (h2 >>> 16) & 0xFF;
+        return String.format(java.util.Locale.US, "%02x:%02x:%02x:%02x:%02x:%02x", b0, b1, b2, b3, b4, b5);
+    }
+
     private static void writeFallbackSpoofBuildProp(String confPath) {
         try {
             int sl = confPath.lastIndexOf('/');
@@ -582,6 +619,9 @@ public final class StealthProfileHook {
         sImei1 = buildLuhnImei(tac, idSeed, 2);
         sSimSerial = buildNumericId("896210", 19, idSeed, 3);
         sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
+        sWifiMac = buildLocalMac(idSeed, 5);
+        sWifiBssid = buildLocalMac(idSeed, 6);
+        sSpoofedModel = !TextUtils.isEmpty(model) ? model : null;
 
         synchronized (sProps) {
             if (!TextUtils.isEmpty(brand)) {
