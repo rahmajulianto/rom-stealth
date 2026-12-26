@@ -21,7 +21,7 @@
         <activity
             android:name=".AppProfileDetailActivity"
             android:label="Profile Settings"
-            android:exported="false" />
+            android:exported="true" />
 
         <activity
             android:name=".DevicePickerActivity"
