@@ -491,7 +491,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 	u64 up = 0;
 	char hw[96] = {0}, serial[32] = {0}, bid[48] = {0};
 	unsigned long flags;
-	int i, slot = -1, n;
+	int i, slot = -1;
 
 	if (cur_uid() != 0 && cur_uid() != 1000)
 		return -EACCES;
@@ -537,9 +537,37 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		return count;
 	}
 
-	n = sscanf(kbuf, "%u|%95[^|]|%31[^|]|%47[^|]|%llu|%u", &uid, hw, serial, bid, &up, &ram_mb);
-	if (n < 1 || uid < 10000)
-		return -EINVAL;
+	{
+		char *p = kbuf;
+		char *tok;
+		size_t klen = strlen(kbuf);
+		while (klen > 0 && (kbuf[klen - 1] == '\n' || kbuf[klen - 1] == '\r'))
+			kbuf[--klen] = '\0';
+
+		tok = strsep(&p, "|");
+		if (!tok || !*tok || kstrtou32(tok, 10, &uid) != 0 || uid < 10000)
+			return -EINVAL;
+		tok = strsep(&p, "|");
+		if (tok && *tok) {
+			rs_strcopy(hw, tok, sizeof(hw));
+			for (i = 0; hw[i]; i++) {
+				if (hw[i] == '_')
+					hw[i] = ' ';
+			}
+		}
+		tok = strsep(&p, "|");
+		if (tok && *tok)
+			rs_strcopy(serial, tok, sizeof(serial));
+		tok = strsep(&p, "|");
+		if (tok && *tok)
+			rs_strcopy(bid, tok, sizeof(bid));
+		tok = strsep(&p, "|");
+		if (tok && *tok)
+			(void)kstrtou64(tok, 10, &up);
+		tok = strsep(&p, "|");
+		if (tok && *tok)
+			(void)kstrtou32(tok, 10, &ram_mb);
+	}
 
 	spin_lock_irqsave(&stealth_lock, flags);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {

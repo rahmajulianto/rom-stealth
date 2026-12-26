@@ -608,7 +608,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4-qcom-msm_get_serial_number",
                     "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\",\n\t\tsocinfo_get_serial_number());\n}",
-                    "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\tchar _sser[32];\n\tif (_suid >= 10000U && stealth_lookup_soc_serial(_suid, _sser, sizeof(_sser)))\n\t\treturn snprintf(buf, PAGE_SIZE, \"%s\\n\", _sser);\n\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\",\n\t\tsocinfo_get_serial_number());\n}",
+                    "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\tchar _sser[32];\n\tif (_suid >= 10000U && stealth_lookup_soc_serial(_suid, _sser, sizeof(_sser))) {\n\t\tu32 _sval = 0;\n\t\tif (kstrtou32(_sser, 16, &_sval) == 0 && _sval > 0)\n\t\t\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\", _sval);\n\t\treturn snprintf(buf, PAGE_SIZE, \"%s\\n\", _sser);\n\t}\n\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\",\n\t\tsocinfo_get_serial_number());\n}",
                 ),
             ],
             dry_run=dry_run,

@@ -443,7 +443,7 @@ publish_profile() {
         if [ -w "$KERNEL_MAP" ]; then
             if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ] && [ -n "$SOC_HEX" ]; then
                 [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
-                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
             else
                 printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
             fi
