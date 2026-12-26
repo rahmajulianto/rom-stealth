@@ -124,6 +124,30 @@ public final class StealthProfileHook {
         return sEnrolled;
     }
 
+    public static android.database.Cursor maybeSpoofGsfCursor(android.net.Uri uri, String[] selectionArgs) {
+        if (!sEnrolled || sStock || uri == null || selectionArgs == null || selectionArgs.length == 0) {
+            return null;
+        }
+        if (!"com.google.android.gsf.gservices".equals(uri.getAuthority())) {
+            return null;
+        }
+        for (String arg : selectionArgs) {
+            if ("android_id".equals(arg)) {
+                String seed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (sSerial != null ? sSerial : "0");
+                long h1 = 0xcbf29ce484222325L;
+                for (int i = 0; i < seed.length(); i++) {
+                    h1 ^= (seed.charAt(i) & 0xffL);
+                    h1 *= 0x100000001b3L;
+                }
+                long gsfVal = (h1 & 0x3fffffffffffffffL) | 0x3000000000000000L;
+                android.database.MatrixCursor mc = new android.database.MatrixCursor(new String[] { "key", "value" });
+                mc.addRow(new Object[] { "android_id", Long.toString(gsfVal) });
+                return mc;
+            }
+        }
+        return null;
+    }
+
     public static String resolveStealthPath(String path) {
         if (!sEnrolled || path == null || path.isEmpty() ||
                 Process.myUid() < Process.FIRST_APPLICATION_UID) {

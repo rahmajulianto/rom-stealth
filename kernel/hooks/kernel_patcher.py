@@ -496,7 +496,25 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             dry_run=dry_run,
         ))
 
-    # 14. fs/proc/stat.c: per-UID btime isolation (Shopee libshpssdk)
+    # 14. net/core/dev_ioctl.c: per-UID SIOCGIFHWADDR MAC isolation (consistent with net-sysfs)
+    dio_c = kdir / "net/core/dev_ioctl.c"
+    if dio_c.is_file():
+        res.append(_add_include(dio_c, "kernel.net_ioctl_mac", "#include <linux/rom_stealth.h>", ["#include <linux/netdevice.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            dio_c,
+            "kernel.net_ioctl_mac.siocgifhwaddr",
+            "stealth_lookup_boot_id(_suid, _bid",
+            [
+                (
+                    "linux-4.4..5.15-siocgifhwaddr",
+                    "\tcase SIOCGIFHWADDR:\n\t\tif (!dev->addr_len)\n\t\t\tmemset(ifr->ifr_hwaddr.sa_data, 0,\n\t\t\t       sizeof(ifr->ifr_hwaddr.sa_data));\n\t\telse\n\t\t\tmemcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,\n\t\t\t       min(sizeof(ifr->ifr_hwaddr.sa_data),\n\t\t\t\t   (size_t)dev->addr_len));",
+                    "\tcase SIOCGIFHWADDR:\n\t\tif (!dev->addr_len)\n\t\t\tmemset(ifr->ifr_hwaddr.sa_data, 0,\n\t\t\t       sizeof(ifr->ifr_hwaddr.sa_data));\n\t\telse {\n\t\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\t\tchar _bid[48];\n\t\t\tif (_suid >= 10000 && dev->addr_len == 6 &&\n\t\t\t    (!strcmp(dev->name, \"wlan0\") || !strcmp(dev->name, \"eth0\")) &&\n\t\t\t    stealth_lookup_boot_id(_suid, _bid, sizeof(_bid)) && strlen(_bid) >= 12) {\n\t\t\t\tunsigned char _fmac[6];\n\t\t\t\tint _i;\n\t\t\t\tfor (_i = 0; _i < 6; _i++) {\n\t\t\t\t\tunsigned int _v = 0;\n\t\t\t\t\tsscanf(_bid + (_i * 2), \"%2x\", &_v);\n\t\t\t\t\t_fmac[_i] = (unsigned char)_v;\n\t\t\t\t}\n\t\t\t\t_fmac[0] = (_fmac[0] & 0xFC) | 0x02;\n\t\t\t\tmemcpy(ifr->ifr_hwaddr.sa_data, _fmac, 6);\n\t\t\t} else {\n\t\t\t\tmemcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,\n\t\t\t\t       min(sizeof(ifr->ifr_hwaddr.sa_data),\n\t\t\t\t\t   (size_t)dev->addr_len));\n\t\t\t}\n\t\t}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 15. fs/proc/stat.c: per-UID btime isolation (Shopee libshpssdk)
     pstat_c = kdir / "fs/proc/stat.c"
     if pstat_c.is_file():
         res.append(_add_include(pstat_c, "kernel.proc_stat", "#include <linux/rom_stealth.h>", ["#include <linux/proc_fs.h>", "#include <linux/fs.h>"], dry_run))

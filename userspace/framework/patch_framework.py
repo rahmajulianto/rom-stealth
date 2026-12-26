@@ -427,6 +427,40 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
             dry_run=dry_run,
         ))
 
+    # 14. Debug.java: hide debugger state for enrolled stealth apps
+    dbg = fwb / "core/java/android/os/Debug.java"
+    if dbg.is_file():
+        res.append(apply_anchor_variants(
+            dbg,
+            "framework.Debug.isDebuggerConnected",
+            "StealthProfileHook.isEnrolled()",
+            [
+                (
+                    "aosp10..14-isDebuggerConnected",
+                    "    public static boolean isDebuggerConnected() {\n        return VMDebug.isDebuggerConnected();\n    }",
+                    "    public static boolean isDebuggerConnected() {\n        if (android.app.StealthProfileHook.isEnrolled()) return false;\n        return VMDebug.isDebuggerConnected();\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 15. ContentResolver.java: per-profile GSF android_id isolation
+    cr = fwb / "core/java/android/content/ContentResolver.java"
+    if cr.is_file():
+        res.append(apply_anchor_variants(
+            cr,
+            "framework.ContentResolver.gsf",
+            "StealthProfileHook.maybeSpoofGsfCursor(",
+            [
+                (
+                    "aosp10-query-cancellation",
+                    "    public final @Nullable Cursor query(@RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable String selection,\n            @Nullable String[] selectionArgs, @Nullable String sortOrder,\n            @Nullable CancellationSignal cancellationSignal) {\n        Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);",
+                    "    public final @Nullable Cursor query(@RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable String selection,\n            @Nullable String[] selectionArgs, @Nullable String sortOrder,\n            @Nullable CancellationSignal cancellationSignal) {\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, selectionArgs);\n        if (stealthGsf != null) return stealthGsf;\n        Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
