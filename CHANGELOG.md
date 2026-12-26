@@ -2,7 +2,17 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
-## [v31.1] - 2026-12-26
+## [v31.2] - 2026-12-26 (`c2a0c4e`)
+
+### Added
+- **Isolasi kernel untuk mode `STOCK` (`native/sys_cfg_ctl`)**: Profil dengan preset `stock` kini juga menulis `boot_id`, `soc_serial`, dan `uptime_off` per-UID ke `/proc/stealth_uid_map` sambil mempertahankan `HOST_CPU_HW` dan `RAM_MB=0` agar konsisten dengan hardware fisik.
+- **Pembaruan dokumentasi dan banner**: Hero banner baru (`assets/banner.jpg`), deskripsi repo dan `README.md` yang lebih ringkas, `KERNEL_GUIDE.md`, serta `CHANGELOG.md`.
+
+### Verified Live (`ea62716`, `UID=10117`)
+- Mode `STOCK ISOLATED`: `SOC_SERIAL=1235745551` & `BOOT_ID=6ad6fa4c-2b60-407a-8683-0af85618f24a` terisolasi dari host, sementara `SOC_MACHINE=SDM660` dan `MemTotal: 3820496 kB` tetap stock.
+- Mode `SPOOFED` (`db:3`, `RAM_MB=8192`): `SOC_MACHINE=LAHAINA`, `SOC_ID=415`, `CPU_HW=Qualcomm Technologies, Inc LAHAINA`, dan `MemTotal: 8388608 kB` (8.0 GB).
+
+## [v31.1] - 2026-12-26 (`389ce18`)
 
 ### Added
 - **10 reference unified diffs (`kernel/patches/reference-4.4-sdm660/`)**: Menambahkan diff referensi asli dari kernel `v31` terverifikasi untuk `drivers_char_random.c.patch`, `drivers_soc_qcom_socinfo.c.patch`, `fs_proc_meminfo.c.patch`, `fs_proc_stat.c.patch`, `fs_proc_version.c.patch`, `fs_readdir.c.patch`, `net_core_dev_ioctl.c.patch`, `net_core_net-sysfs.c.patch`, `net_ipv4_arp.c.patch`, serta memperbarui `kernel_sys.c.patch` (`newuname`).

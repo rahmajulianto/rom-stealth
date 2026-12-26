@@ -4,9 +4,11 @@
 
 # ROM Stealth
 
-Unified, device-agnostic, version-adaptive privacy and per-app multi-profile framework for AOSP and custom Android ROM builds.
+Per-app multi-profile isolation and OS-level privacy stack for AOSP and custom Android ROM builds.
 
-ROM Stealth auto-detects the host device identity at runtime (`Build.MODEL`, `Build.DEVICE`, `Build.MANUFACTURER`, `ro.board.platform`, `/proc/cpuinfo`) and adapts to the target AOSP tree (`Android 10` to `14+`) and Linux kernel (`4.4` to `6.1+`) with zero device-specific hardcoding. Instead of re-debugging patches on every ROM port, `stealthctl.py` probes the source tree, applies matching anchor variants, flags exact hooks requiring manual porting (`NEEDS_PORT`) with reference diffs, audits all markers, generates OEM-coherent OTA certificates, and verifies live devices over ADB.
+ROM Stealth isolates app data containers, runtime identifiers, and kernel-exposed hardware surfaces per UID without hardcoding a single target device. It reads the real host hardware at runtime, adapts to `Android 10` through `14+` and `Linux 4.4` through `6.1+` via `stealthctl.py`, flags diverging upstream hooks with reference unified diffs, and verifies live devices over ADB.
+
+> **Guides & Releases:** [Kernel Integration Guide (ID)](KERNEL_GUIDE.md) | [Changelog](CHANGELOG.md) | [Compatibility Matrix](COMPATIBILITY.md) | [Detector Matrix](DETECTOR_MATRIX.md)
 
 ## Architecture
 
