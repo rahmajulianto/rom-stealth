@@ -1,8 +1,7 @@
 package com.android.stealthprofiles;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -393,46 +392,113 @@ public class ProfileQuickSwitchActivity extends Activity {
     }
 
     private void showQuickCreateDialog() {
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(ui.roundedSurface(ui.dialogBg, ui.dark ? ui.chipBorder : 0, 24));
+        card.setPadding(ui.dp(22), ui.dp(22), ui.dp(22), ui.dp(20));
+
+        TextView title = new TextView(this);
+        title.setText("New Profile");
+        title.setTextColor(ui.textPrimary);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        title.setTypeface(null, Typeface.BOLD);
+        card.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("Create an isolated container for " + mLabel);
+        sub.setTextColor(ui.textSecondary);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setPadding(0, ui.dp(4), 0, ui.dp(16));
+        card.addView(sub);
+
         final EditText et = new EditText(this);
         et.setHint("Profile name (e.g. acc2, work)");
+        et.setHintTextColor(ui.textSecondary);
+        et.setTextColor(ui.textPrimary);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         et.setSingleLine(true);
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4));
-        wrap.addView(et);
+        et.setBackground(ui.roundedSurface(ui.cardBg, ui.chipBorder, 14));
+        et.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.bottomMargin = ui.dp(18);
+        card.addView(et, etLp);
 
-        new AlertDialog.Builder(this)
-                .setTitle("New Profile for " + mLabel)
-                .setView(wrap)
-                .setPositiveButton("Create & Open", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        final String name = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_-]", "");
-                        if (name.isEmpty()) {
-                            Toast.makeText(ProfileQuickSwitchActivity.this, "Invalid profile name", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        setBusy(true, "Creating '" + name + "'...");
-                        new Thread(new Runnable() {
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+
+        TextView btnCancel = new TextView(this);
+        btnCancel.setText("Cancel");
+        btnCancel.setTextColor(ui.textPrimary);
+        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btnCancel.setTypeface(null, Typeface.BOLD);
+        btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setPadding(ui.dp(18), ui.dp(11), ui.dp(18), ui.dp(11));
+        btnCancel.setBackground(makeRippleCard(ui.cardBg, ui.chipBorder, 20));
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.rightMargin = ui.dp(10);
+        btnRow.addView(btnCancel, cLp);
+
+        TextView btnCreate = new TextView(this);
+        btnCreate.setText("Create & Open");
+        btnCreate.setTextColor(ui.onAccent);
+        btnCreate.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btnCreate.setTypeface(null, Typeface.BOLD);
+        btnCreate.setGravity(Gravity.CENTER);
+        btnCreate.setPadding(ui.dp(20), ui.dp(11), ui.dp(20), ui.dp(11));
+        btnCreate.setBackground(makeRippleCard(ui.accent, 0, 20));
+        btnCreate.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final String name = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_-]", "");
+                if (name.isEmpty()) {
+                    Toast.makeText(ProfileQuickSwitchActivity.this, "Invalid profile name", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                dlg.dismiss();
+                setBusy(true, "Creating '" + name + "'...");
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final String res = ProfileBridge.exec(
+                                ProfileQuickSwitchActivity.this,
+                                "create " + mPkg + " " + name + " pixel6 1");
+                        runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                final String res = ProfileBridge.exec(
-                                        ProfileQuickSwitchActivity.this,
-                                        "create " + mPkg + " " + name + " pixel6 1");
-                                runOnUiThread(new Runnable() {
-                                    @Override public void run() {
-                                        if (res != null && res.startsWith("ERR:")) {
-                                            setBusy(false, null);
-                                            Toast.makeText(ProfileQuickSwitchActivity.this, res, Toast.LENGTH_LONG).show();
-                                        } else {
-                                            switchAndLaunch(name);
-                                        }
-                                    }
-                                });
+                                if (res != null && res.startsWith("ERR:")) {
+                                    setBusy(false, null);
+                                    Toast.makeText(ProfileQuickSwitchActivity.this, res, Toast.LENGTH_LONG).show();
+                                } else {
+                                    switchAndLaunch(name);
+                                }
                             }
-                        }).start();
+                        });
                     }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }).start();
+            }
+        });
+        btnRow.addView(btnCreate);
+        card.addView(btnRow);
+
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(ui.dp(24), 0, ui.dp(24), 0);
+        outer.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlg.setContentView(outer);
+        Window dw = dlg.getWindow();
+        if (dw != null) {
+            dw.setBackgroundDrawableResource(android.R.color.transparent);
+            dw.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            dw.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dlg.show();
+        et.requestFocus();
     }
 
     private void launchTargetApp() {
