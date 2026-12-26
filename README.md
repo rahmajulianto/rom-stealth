@@ -53,6 +53,8 @@ ROM Stealth auto-detects the host device identity at runtime (`Build.MODEL`, `Bu
 | `native/` | `libandroid_prop_compat` (`libstealth_prop.c`), `sys_cfg_ctl`, `sys_cfg_sync`, `init.sys_cfg.rc`, `stealth_devices.db` |
 | `app/StealthProfiles/` | Source-built platform priv-app (`BUILD_PACKAGE`, dynamic host-device auto-detect, Backup/Restore `.tar.gz`) |
 | `tests/` | Unit tests for report parsing, synthetic multi-kernel/multi-Android patching, and idempotency |
+| `KERNEL_GUIDE.md` | Step-by-step Indonesian guide for applying, porting, building, flashing, and live-verifying kernel hooks |
+| `CHANGELOG.md` | Chronological release and commit history (`v22` through `v31`) with live verification records |
 
 ## Quickstart
 
@@ -154,4 +156,4 @@ These constraints were learned directly from live failures across `v18` through 
 python3 -m unittest discover -s tests -v
 ```
 
-See [COMPATIBILITY.md](COMPATIBILITY.md) for kernel/Android porting rules and [DETECTOR_MATRIX.md](DETECTOR_MATRIX.md) for the verified signal-to-hook mapping.
+See [KERNEL_GUIDE.md](KERNEL_GUIDE.md) for the step-by-step kernel integration tutorial, [CHANGELOG.md](CHANGELOG.md) for release history, [COMPATIBILITY.md](COMPATIBILITY.md) for kernel/Android porting rules, and [DETECTOR_MATRIX.md](DETECTOR_MATRIX.md) for the verified signal-to-hook mapping.

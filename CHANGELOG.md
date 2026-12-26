@@ -1,0 +1,71 @@
+# Changelog
+
+Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
+
+## [v31] - 2026-12-26 (`9575a9f`)
+
+### Fixed
+- **Kernel `stealth_uid_map_write()` parser (`kernel/common/mm/rom_stealth_prop.c`)**: Mengganti `sscanf(kbuf, "%u|%95[^|]|...", ...)` dengan parser `strsep()` + `kstrtou32()`/`kstrtou64()`. Pada Linux kernel 4.4 (`lib/vsprintf.c`), `vsscanf()` tidak mendukung scanset `%[^|]`, yang sebelumnya membuat 5 field per-UID (`hw`, `soc_serial`, `boot_id`, `uptime_off`, `ram_mb`) kosong/0 saat ditulis dari userspace. Karakter `_` pada `CPU_HW` juga otomatis diubah menjadi spasi.
+- **Format `/sys/devices/soc0/serial_number` (`kernel/hooks/kernel_patcher.py`)**: Mengonversi `soc_serial` hex dari profil menjadi unsigned decimal (`%u`) pada `msm_get_serial_number()` agar sesuai format standar Qualcomm.
+- **Penerusan `RAM_MB` (`native/sys_cfg_ctl`)**: Mengirim `${RAM_VAL:-0}` ke field ke-6 `/proc/stealth_uid_map` menggantikan nilai hardcode `"0"`.
+
+### Verified Live (`ea62716`, `boot.img` `v31`, `UID=10117`)
+- `uname -a`: `4.4.192-perf-g8a1b2c3 #1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021 aarch64`.
+- `ls /proc | grep stealth_uid_map`: `0` (hilang dari `getdents64`); `stat /proc/stealth_uid_map`: `ENOENT`.
+- `/sys/devices/soc0/serial_number`: `682150848` (host) -> `1235745551` (app terisolasi).
+- `/sys/devices/soc0/machine`: `SDM660` -> `LAHAINA`; `/sys/devices/soc0/soc_id`: `317` -> `415`.
+- `/proc/sys/kernel/random/boot_id`: `3ebde203-...` -> `6ad6fa4c-2b60-407a-8683-0af85618f24a`.
+- `/proc/cpuinfo` (`Hardware`): `Qualcomm Technologies, Inc SDM660` -> `Qualcomm Technologies, Inc LAHAINA`.
+
+## [v30] - 2026-12-26 (`a0eef71`, `3758428`)
+
+### Added
+- **Sanitasi `/proc/version` dan syscall `newuname` (`fs/proc/version.c`, `kernel/sys.c`)**: Menyembunyikan build user/host custom dan compiler string untuk `uid >= 10000`, termasuk untuk panggilan syscall `uname` langsung.
+- **Penyembunyian `/proc/stealth_uid_map` dan `su` di VFS (`mm/rom_stealth_prop.c`, `fs/readdir.c`)**: Memasang `rom_stealth_is_hidden_dirent()` di `filldir` dan `filldir64`, serta memblokir `/proc/stealth_uid_map` di `rom_stealth_is_blocked_name()`.
+- **Isolasi hardware SoC serial Qualcomm (`drivers/soc/qcom/socinfo.c`)**: Menghubungkan `stealth_lookup_soc_serial()` ke `msm_get_serial_number()`.
+- **Scaling `/proc/meminfo` per-UID (`fs/proc/meminfo.c`)**: Menghubungkan `stealth_lookup_ram_mb()` untuk men-scale `MemTotal`, `MemFree`, dan `MemAvailable` secara proporsional.
+- **Isolasi `/proc/net/arp` (`net/ipv4/arp.c`)**: Menyembunyikan entri MAC router gateway untuk profil aktif (`uid >= 10000`).
+
+### Fixed
+- Memperbaiki tipe pointer `_off` di hook `fs/proc/stat.c` dari `long` menjadi `u64`.
+- Mempersempit anchor `SYSCALL_DEFINE1(newuname)` di `kernel/sys.c` agar unik di seluruh file.
+- Menambahkan seluruh hook kernel baru ke `audit_kernel()` (`70/70 passed`) dan memperluas synthetic fixture di `tests/test_rom_stealth.py`.
+
+## [v29] - 2026-12-26 (`1a951c4`)
+
+### Added
+- **Kernel `SIOCGIFHWADDR` (`net/core/dev_ioctl.c`)**: Isolasi MAC `wlan0`/`eth0` per-UID lewat ioctl agar konsisten dengan `/sys/class/net/*/address`.
+- **GSF `android_id` per-profil (`ContentResolver.java`, `StealthProfileHook.java`)**: Isolasi query `com.google.android.gsf.gservices` untuk key `android_id`.
+- **Debugger check guard (`Debug.java`)**: Menormalkan `Debug.isDebuggerConnected()` untuk aplikasi yang terdaftar.
+
+## [v28] - 2026-12-26 (`b43fa9f`, `36da88a`, `4b2b59d`)
+
+### Added
+- **Widevine MediaDrm per-profil (`MediaDrm.java`, `android_media_MediaDrm.cpp`)**: Isolasi `deviceUniqueId` dan normalisasi `securityLevel` ke `L1`.
+- **Wi-Fi dan seluler (`WifiInfo.java`, `WifiManager.java`, `TelephonyManager.java`)**: Isolasi `getSSID`, `getBSSID`, `getMacAddress`, `getScanResults`, dan `getAllCellInfo`.
+- **Kernel `net-sysfs` dan `proc/stat` (`net/core/net-sysfs.c`, `fs/proc/stat.c`)**: Isolasi MAC `/sys/class/net/{wlan0,eth0}/address` dan offset `btime` per-UID.
+- **Framework hardening (`KeyguardManager.java`, `Sensor.java`, `Build.java`)**: Dukungan `isDeviceSecure`/`isKeyguardSecure`, normalisasi `Sensor.getVendor()` untuk profil non-Qualcomm, dan `Build.getRadioVersion()`.
+
+### Fixed
+- Memperbaiki pemanggilan 2 argumen `stealth_lookup_uptime_off(_suid, &_off)` pada patch `fs/proc/stat.c`.
+- Menambahkan varian anchor spasi `android_media_MediaDrm.cpp` untuk AOSP 10.
+
+## [v24] - 2026-12-26 (`b65f1d0`)
+
+### Added
+- Isolasi per-UID `/proc/sys/kernel/random/boot_id` di `drivers/char/random.c`.
+- Penyamaran `device_name`/`bluetooth_name`/`bluetooth_address` di `StealthProfileHook.java`.
+- Guard MEID serba nol (`^0+$`) di `TelephonyManager.java`.
+- Perluasan daftar path `su` yang diblokir (11 path) dan pola `HIDDEN_PATS` di `sys_cfg_ctl`.
+
+## [v23] - 2026-12-26 (`f507ccd`)
+
+### Added
+- Auto-deteksi identitas hardware host dinamis (`detect_host_device` di `sys_cfg_ctl`, `Build.*` di `StealthProfiles`, baris `AUTO` di `stealth_devices.db`) tanpa hardcode perangkat.
+- Guard side-channel `getpriority(PRIO_USER)` di `kernel/sys.c` untuk menyembunyikan UID paket tersembunyi.
+- Hero banner `assets/banner.jpg` dan update dokumentasi unified repo.
+
+## [v22] - 2026-12-25 (`42395b2`)
+
+### Added
+- Rilis awal arsitektur modular **ROM Stealth** (`stealthctl.py`, `kernel_patcher.py`, userspace patchers untuk Bionic, Init, ServiceManager, Framework, Services, Settings UI, `libandroid_prop_compat`, `sys_cfg_ctl`/`sys_cfg_sync`, `StealthProfiles`, dan unit test suite).
