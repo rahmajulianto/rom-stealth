@@ -578,7 +578,10 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         [
             (
                 "linux-4.4..6.1-newuname",
-                "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);",
+                "SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n{\n\tstruct new_utsname tmp;\n\n\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);",
+                'SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n'
+                '{\n'
+                '\tstruct new_utsname tmp;\n\n'
                 '\tdown_read(&uts_sem);\n'
                 '\tmemcpy(&tmp, utsname(), sizeof(tmp));\n'
                 '\tup_read(&uts_sem);\n'

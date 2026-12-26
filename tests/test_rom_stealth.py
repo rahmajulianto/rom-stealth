@@ -123,6 +123,7 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
         "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n{\n"
+        "\tstruct new_utsname tmp;\n\n"
         "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);\n\treturn 0;\n}\n",
     )
     _write(
@@ -440,6 +441,7 @@ def _create_synthetic_a13_k510_tree(root: Path) -> Path:
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
         "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n{\n"
+        "\tstruct new_utsname tmp;\n\n"
         "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);\n\treturn 0;\n}\n",
     )
     _write(
