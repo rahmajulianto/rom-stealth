@@ -33,21 +33,9 @@ SHORTCUT_CLASSES = """
     private static boolean isStealthEligible(Context ctx, ItemInfo itemInfo) {
         if (itemInfo == null || itemInfo.getTargetComponent() == null) return false;
         String pkg = itemInfo.getTargetComponent().getPackageName();
-        if (pkg == null || "com.android.stealthprofiles".equals(pkg)
-                || ctx.getPackageName().equals(pkg)) {
-            return false;
-        }
-        String enrolled = android.provider.Settings.Secure.getString(
-                ctx.getContentResolver(), "rom_stealth_prompt_apps");
-        if (enrolled != null && ("," + enrolled + ",").contains("," + pkg + ",")) {
-            return true;
-        }
-        try {
-            android.content.pm.ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(pkg, 0);
-            return (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return pkg != null
+                && !"com.android.stealthprofiles".equals(pkg)
+                && !ctx.getPackageName().equals(pkg);
     }
 
     public static class StealthSwitchShortcut extends SystemShortcut<Launcher> {
