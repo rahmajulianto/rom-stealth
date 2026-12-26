@@ -217,6 +217,8 @@ bool rom_stealth_is_hidden_dirent(struct file *dir_file, const char *name, int n
 	u32 uid = cur_uid();
 	if (uid < 10000 || !name || namlen <= 0)
 		return false;
+	if (namlen == 15 && memcmp(name, "stealth_uid_map", 15) == 0)
+		return true;
 	if (namlen == 3 && memcmp(name, "adb", 3) == 0 && dir_file &&
 	    dir_file->f_path.dentry && dir_file->f_path.dentry->d_name.len == 4 &&
 	    memcmp(dir_file->f_path.dentry->d_name.name, "data", 4) == 0)
@@ -377,6 +379,7 @@ bool rom_stealth_is_blocked_name(const char __user *filename)
 	buf[sizeof(buf) - 1] = 0;
 	if (strncmp(buf, "/data/adb", 9) == 0 ||
 	    strncmp(buf, "/system/addon.d", 15) == 0 ||
+	    strcmp(buf, "/proc/stealth_uid_map") == 0 ||
 	    strcmp(buf, "/dev/socket/adbd") == 0 ||
 	    strcmp(buf, "/vendor/etc/selinux/vendor_sepolicy.cil") == 0 ||
 	    strcmp(buf, "/vendor/etc/selinux/vendor_file_contexts") == 0 ||

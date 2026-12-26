@@ -526,7 +526,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..5.10-show_stat-btime",
                     '\tseq_printf(p,\n\t\t"\\nctxt %llu\\n"\n\t\t"btime %lu\\n"\n\t\t"processes %lu\\n"\n\t\t"procs_running %lu\\n"\n\t\t"procs_blocked %lu\\n",\n\t\tnr_context_switches(),\n\t\t(unsigned long)jif,',
-                    '\t{\n\t\tunsigned long _bt = (unsigned long)jif;\n\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\tif (_suid >= 10000) {\n\t\t\tlong _off = 0;\n\t\t\tif (stealth_lookup_uptime_off(_suid, &_off) && _off > 0 && _bt > (unsigned long)_off)\n\t\t\t\t_bt -= (unsigned long)_off;\n\t\t}\n\t\tseq_printf(p,\n\t\t\t"\\nctxt %llu\\n"\n\t\t\t"btime %lu\\n"\n\t\t\t"processes %lu\\n"\n\t\t\t"procs_running %lu\\n"\n\t\t\t"procs_blocked %lu\\n",\n\t\t\tnr_context_switches(),\n\t\t\t_bt,',
+                    '\t{\n\t\tunsigned long _bt = (unsigned long)jif;\n\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\t\tif (_suid >= 10000) {\n\t\t\tu64 _off = 0;\n\t\t\tif (stealth_lookup_uptime_off(_suid, &_off) && _off > 0 && _bt > (unsigned long)_off)\n\t\t\t\t_bt -= (unsigned long)_off;\n\t\t}\n\t\tseq_printf(p,\n\t\t\t"\\nctxt %llu\\n"\n\t\t\t"btime %lu\\n"\n\t\t\t"processes %lu\\n"\n\t\t\t"procs_running %lu\\n"\n\t\t\t"procs_blocked %lu\\n",\n\t\t\tnr_context_switches(),\n\t\t\t_bt,',
                 ),
             ],
             dry_run=dry_run,
@@ -540,6 +540,173 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                     "linux-4.4..5.10-show_stat-close",
                     "\t\ttotal_forks,\n\t\tnr_running(),\n\t\tnr_iowait());",
                     "\t\t\ttotal_forks,\n\t\t\tnr_running(),\n\t\t\tnr_iowait());\n\t}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 16. fs/proc/version.c: sanitize custom build host/user/compiler from /proc/version for uid >= 10000
+    pver_c = kdir / "fs/proc/version.c"
+    if pver_c.is_file():
+        res.append(_add_include(pver_c, "kernel.proc_version", "#include <linux/cred.h>", ["#include <linux/utsname.h>", "#include <linux/fs.h>"], dry_run))
+        res.append(_add_include(pver_c, "kernel.proc_version", "#include <linux/uidgid.h>", ["#include <linux/cred.h>", "#include <linux/utsname.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            pver_c,
+            "kernel.proc_version.show",
+            "rom_stealth_clean_version",
+            [
+                (
+                    "linux-4.4..6.1-version_proc_show",
+                    "\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);",
+                    '\tif (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */\n'
+                    '\t\tseq_puts(m, "Linux version 4.4.192-perf-g8a1b2c3 (builder@mi-server) "\n'
+                    '\t\t\t"(gcc version 4.9.x 20150123 (prerelease) (GCC) ) "\n'
+                    '\t\t\t"#1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021\\n");\n'
+                    '\t\treturn 0;\n'
+                    '\t}\n'
+                    '\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 17. kernel/sys.c: sanitize newuname() release/version for uid >= 10000 (consistent with /proc/version)
+    res.append(apply_anchor_variants(
+        sys_c,
+        "kernel.newuname",
+        "rom_stealth_clean_uname",
+        [
+            (
+                "linux-4.4..6.1-newuname",
+                "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);",
+                '\tdown_read(&uts_sem);\n'
+                '\tmemcpy(&tmp, utsname(), sizeof(tmp));\n'
+                '\tup_read(&uts_sem);\n'
+                '\tif (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_uname */\n'
+                '\t\tstrlcpy(tmp.release, "4.4.192-perf-g8a1b2c3", sizeof(tmp.release));\n'
+                '\t\tstrlcpy(tmp.version, "#1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021", sizeof(tmp.version));\n'
+                '\t}',
+            ),
+        ],
+        dry_run=dry_run,
+    ))
+
+    # 18. drivers/soc/qcom/socinfo.c: per-UID /sys/devices/soc0/serial_number isolation
+    qcom_soc_c = kdir / "drivers/soc/qcom/socinfo.c"
+    if qcom_soc_c.is_file():
+        res.append(_add_include(qcom_soc_c, "kernel.qcom_soc_serial", "#include <linux/cred.h>", ["#include <linux/sys_soc.h>", "#include <linux/kernel.h>"], dry_run))
+        res.append(_add_include(qcom_soc_c, "kernel.qcom_soc_serial", "#include <linux/uidgid.h>", ["#include <linux/cred.h>", "#include <linux/sys_soc.h>"], dry_run))
+        res.append(_add_include(qcom_soc_c, "kernel.qcom_soc_serial", "#include <linux/rom_stealth.h>", ["#include <linux/uidgid.h>", "#include <linux/sys_soc.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            qcom_soc_c,
+            "kernel.qcom_soc_serial.show",
+            "stealth_lookup_soc_serial(",
+            [
+                (
+                    "linux-4.4-qcom-msm_get_serial_number",
+                    "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\",\n\t\tsocinfo_get_serial_number());\n}",
+                    "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n\tchar _sser[32];\n\tif (_suid >= 10000U && stealth_lookup_soc_serial(_suid, _sser, sizeof(_sser)))\n\t\treturn snprintf(buf, PAGE_SIZE, \"%s\\n\", _sser);\n\treturn snprintf(buf, PAGE_SIZE, \"%u\\n\",\n\t\tsocinfo_get_serial_number());\n}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 19. fs/proc/meminfo.c: per-UID RAM total/free/available scaling from stealth_uid_map
+    pmem_c = kdir / "fs/proc/meminfo.c"
+    if pmem_c.is_file():
+        res.append(_add_include(pmem_c, "kernel.proc_meminfo", "#include <linux/cred.h>", ["#include <linux/proc_fs.h>", "#include <linux/fs.h>"], dry_run))
+        res.append(_add_include(pmem_c, "kernel.proc_meminfo", "#include <linux/uidgid.h>", ["#include <linux/cred.h>", "#include <linux/proc_fs.h>"], dry_run))
+        res.append(_add_include(pmem_c, "kernel.proc_meminfo", "#include <linux/rom_stealth.h>", ["#include <linux/uidgid.h>", "#include <linux/proc_fs.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            pmem_c,
+            "kernel.proc_meminfo.ram",
+            "stealth_lookup_ram_mb(",
+            [
+                (
+                    "linux-4.4..5.10-meminfo_proc_show",
+                    "\tavailable = si_mem_available();",
+                    "\tavailable = si_mem_available();\n"
+                    "\t{\n"
+                    "\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n"
+                    "\t\tu32 _ram_mb = 0;\n"
+                    "\t\tif (_suid >= 10000U && stealth_lookup_ram_mb(_suid, &_ram_mb) && _ram_mb >= 512 && i.totalram > 0) {\n"
+                    "\t\t\tunsigned long _target_pages = ((unsigned long)_ram_mb) << (20 - PAGE_SHIFT);\n"
+                    "\t\t\tunsigned long _orig_total = i.totalram;\n"
+                    "\t\t\ti.totalram = _target_pages;\n"
+                    "\t\t\ti.freeram = (unsigned long)(((u64)i.freeram * _target_pages) / _orig_total);\n"
+                    "\t\t\tavailable = (long)(((u64)available * _target_pages) / _orig_total);\n"
+                    "\t\t}\n"
+                    "\t}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 20. net/ipv4/arp.c: hide gateway router MAC address in /proc/net/arp for isolated profiles
+    arp_c = kdir / "net/ipv4/arp.c"
+    if arp_c.is_file():
+        res.append(_add_include(arp_c, "kernel.proc_net_arp", "#include <linux/cred.h>", ["#include <linux/proc_fs.h>", "#include <linux/netdevice.h>"], dry_run))
+        res.append(_add_include(arp_c, "kernel.proc_net_arp", "#include <linux/uidgid.h>", ["#include <linux/cred.h>", "#include <linux/proc_fs.h>"], dry_run))
+        res.append(_add_include(arp_c, "kernel.proc_net_arp", "#include <linux/rom_stealth.h>", ["#include <linux/uidgid.h>", "#include <linux/proc_fs.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            arp_c,
+            "kernel.proc_net_arp.show",
+            "rom_stealth_hide_arp",
+            [
+                (
+                    "linux-4.4..6.1-arp_seq_show",
+                    "\t} else {\n\t\tstruct neigh_seq_state *state = seq->private;",
+                    "\t} else {\n"
+                    "\t\tu32 _suid = from_kuid(&init_user_ns, current_uid());\n"
+                    "\t\tchar _bid[48];\n"
+                    "\t\tif (_suid >= 10000U && stealth_lookup_boot_id(_suid, _bid, sizeof(_bid))) /* rom_stealth_hide_arp */\n"
+                    "\t\t\treturn 0;\n"
+                    "\t\t{\n"
+                    "\t\tstruct neigh_seq_state *state = seq->private;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            arp_c,
+            "kernel.proc_net_arp.close",
+            "arp_format_neigh_entry(seq, v);\n\t\t}",
+            [
+                (
+                    "linux-4.4..6.1-arp_seq_show_close",
+                    "\t\tif (state->flags & NEIGH_SEQ_IS_PNEIGH)\n\t\t\tarp_format_pneigh_entry(seq, v);\n\t\telse\n\t\t\tarp_format_neigh_entry(seq, v);",
+                    "\t\tif (state->flags & NEIGH_SEQ_IS_PNEIGH)\n\t\t\tarp_format_pneigh_entry(seq, v);\n\t\telse\n\t\t\tarp_format_neigh_entry(seq, v);\n\t\t}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 21. fs/readdir.c: hide stealth_uid_map & su entries from getdents / getdents64
+    rdir_c = kdir / "fs/readdir.c"
+    if rdir_c.is_file():
+        res.append(_add_include(rdir_c, "kernel.fs_readdir", "#include <linux/rom_stealth.h>", ["#include <linux/fs.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            rdir_c,
+            "kernel.fs_readdir.filldir",
+            "rom_stealth_is_hidden_dirent(NULL, name, namlen)",
+            [
+                (
+                    "linux-4.4..5.10-filldir",
+                    "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\td_ino = ino;",
+                    "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n\tif (unlikely(rom_stealth_is_hidden_dirent(NULL, name, namlen)))\n\t\treturn 0;\n\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\td_ino = ino;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            rdir_c,
+            "kernel.fs_readdir.filldir64",
+            "/* filldir64 */",
+            [
+                (
+                    "linux-4.4..5.10-filldir64",
+                    "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\tdirent = buf->previous;",
+                    "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n\tif (unlikely(rom_stealth_is_hidden_dirent(NULL, name, namlen))) /* filldir64 */\n\t\treturn 0;\n\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\tdirent = buf->previous;",
                 ),
             ],
             dry_run=dry_run,
@@ -573,4 +740,14 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "kernel/sys.c", "kernel.prctl", "0x53544C50U"),
         audit_marker(kdir / "drivers/base/soc.c", "kernel.soc_identity", "stealth_lookup_hw"),
         audit_marker(kdir / "arch/arm64/kernel/cpuinfo.c", "kernel.arm64_cpuinfo", "stealth_lookup_hw"),
+        audit_marker(kdir / "drivers/char/random.c", "kernel.boot_id", "stealth_lookup_boot_id"),
+        audit_marker(kdir / "net/core/net-sysfs.c", "kernel.net_mac", "stealth_lookup_boot_id"),
+        audit_marker(kdir / "net/core/dev_ioctl.c", "kernel.net_ioctl_mac", "stealth_lookup_boot_id"),
+        audit_marker(kdir / "fs/proc/stat.c", "kernel.proc_stat", "stealth_lookup_uptime_off"),
+        audit_marker(kdir / "fs/proc/version.c", "kernel.proc_version", "rom_stealth_clean_version"),
+        audit_marker(kdir / "kernel/sys.c", "kernel.newuname", "rom_stealth_clean_uname"),
+        audit_marker(kdir / "drivers/soc/qcom/socinfo.c", "kernel.qcom_soc_serial", "stealth_lookup_soc_serial"),
+        audit_marker(kdir / "fs/proc/meminfo.c", "kernel.proc_meminfo", "stealth_lookup_ram_mb"),
+        audit_marker(kdir / "net/ipv4/arp.c", "kernel.proc_net_arp", "rom_stealth_hide_arp"),
+        audit_marker(kdir / "fs/readdir.c", "kernel.fs_readdir", "rom_stealth_is_hidden_dirent"),
     ]

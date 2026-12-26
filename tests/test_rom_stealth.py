@@ -121,7 +121,9 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "SYSCALL_DEFINE2(getpriority, int, which, int, who)\n{\n"
         "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
-        "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n",
+        "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n"
+        "SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n{\n"
+        "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);\n\treturn 0;\n}\n",
     )
     _write(
         kdir / "drivers/base/soc.c",
@@ -142,6 +144,84 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "#include <linux/random.h>\n"
         "static int proc_do_uuid(struct ctl_table *table, int write, void __user *buffer, size_t *lenp, loff_t *ppos) {\n"
         "\tuuid = table->data;\n\tif (!uuid) {\n\t\tuuid = tmp_uuid;\n\t}\n\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "net/core/net-sysfs.c",
+        "#include <linux/netdevice.h>\n"
+        "static ssize_t address_show(struct device *dev, struct device_attribute *attr, char *buf) {\n"
+        "\tread_lock(&dev_base_lock);\n\tif (dev_isalive(ndev))\n\t\tret = sysfs_format_mac(buf, ndev->dev_addr, ndev->addr_len);\n"
+        "\treturn ret;\n}\n",
+    )
+    _write(
+        kdir / "net/core/dev_ioctl.c",
+        "#include <linux/netdevice.h>\n"
+        "int dev_ioctl(void) {\n"
+        "\tcase SIOCGIFHWADDR:\n"
+        "\t\tif (!dev->addr_len)\n"
+        "\t\t\tmemset(ifr->ifr_hwaddr.sa_data, 0,\n"
+        "\t\t\t       sizeof(ifr->ifr_hwaddr.sa_data));\n"
+        "\t\telse\n"
+        "\t\t\tmemcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,\n"
+        "\t\t\t       min(sizeof(ifr->ifr_hwaddr.sa_data),\n"
+        "\t\t\t\t   (size_t)dev->addr_len));\n"
+        "\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "fs/proc/stat.c",
+        "#include <linux/proc_fs.h>\n"
+        "static int show_stat(struct seq_file *p, void *v) {\n"
+        "\tseq_printf(p,\n"
+        '\t\t"\\nctxt %llu\\n"\n'
+        '\t\t"btime %lu\\n"\n'
+        '\t\t"processes %lu\\n"\n'
+        '\t\t"procs_running %lu\\n"\n'
+        '\t\t"procs_blocked %lu\\n",\n'
+        "\t\tnr_context_switches(),\n"
+        "\t\t(unsigned long)jif,\n"
+        "\t\ttotal_forks,\n"
+        "\t\tnr_running(),\n"
+        "\t\tnr_iowait());\n"
+        "\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "fs/proc/version.c",
+        "#include <linux/utsname.h>\n"
+        "static int version_proc_show(struct seq_file *m, void *v) {\n"
+        "\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);\n"
+        "\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "drivers/soc/qcom/socinfo.c",
+        "#include <linux/sys_soc.h>\n"
+        "static ssize_t\n"
+        "msm_get_serial_number(struct device *dev,\n\t\t\tstruct device_attribute *attr,\n\t\t\tchar *buf)\n{\n"
+        '\treturn snprintf(buf, PAGE_SIZE, "%u\\n",\n\t\tsocinfo_get_serial_number());\n}\n',
+    )
+    _write(
+        kdir / "fs/proc/meminfo.c",
+        "#include <linux/proc_fs.h>\n"
+        "static int meminfo_proc_show(struct seq_file *m, void *v) {\n"
+        "\tavailable = si_mem_available();\n"
+        "\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "net/ipv4/arp.c",
+        "#include <linux/proc_fs.h>\n"
+        "static int arp_seq_show(struct seq_file *seq, void *v) {\n"
+        "\tif (v == SEQ_START_TOKEN) {\n\t\treturn 0;\n"
+        "\t} else {\n\t\tstruct neigh_seq_state *state = seq->private;\n"
+        "\t\tif (state->flags & NEIGH_SEQ_IS_PNEIGH)\n\t\t\tarp_format_pneigh_entry(seq, v);\n\t\telse\n\t\t\tarp_format_neigh_entry(seq, v);\n"
+        "\t}\n\treturn 0;\n}\n",
+    )
+    _write(
+        kdir / "fs/readdir.c",
+        "#include <linux/fs.h>\n"
+        "static int filldir(void) {\n"
+        "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n"
+        "\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\td_ino = ino;\n\treturn 0;\n}\n"
+        "static int filldir64(void) {\n"
+        "\tbuf->error = verify_dirent_name(name, namlen);\n\tif (unlikely(buf->error))\n\t\treturn buf->error;\n"
+        "\tbuf->error = -EINVAL;\t/* only used if we fail.. */\n\tif (reclen > buf->count)\n\t\treturn -EINVAL;\n\tdirent = buf->previous;\n\treturn 0;\n}\n",
     )
 
     # Userspace fixtures
@@ -358,7 +438,9 @@ def _create_synthetic_a13_k510_tree(root: Path) -> Path:
         "SYSCALL_DEFINE2(getpriority, int, which, int, who)\n{\n"
         "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n\treturn 0;\n}\n"
         "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n"
-        "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n",
+        "\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\treturn 0;\n}\n"
+        "SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)\n{\n"
+        "\tdown_read(&uts_sem);\n\tmemcpy(&tmp, utsname(), sizeof(tmp));\n\tup_read(&uts_sem);\n\treturn 0;\n}\n",
     )
     _write(
         kdir / "drivers/base/soc.c",
