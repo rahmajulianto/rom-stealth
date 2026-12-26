@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 Launcher3 integration for ROM Stealth:
-Adds native long-press SystemShortcut entries ("Switch Profile" and "Stealth")
-into Launcher3's app icon popup menu (ShadeShortcutFactory / SystemShortcutFactory)
-for all user-installed and enrolled apps, without hijacking normal single taps.
+Adds a single native long-press SystemShortcut ("Stealth") into Launcher3's
+app icon popup menu (ShadeShortcutFactory / SystemShortcutFactory) ONLY for
+apps already enrolled/protected inside ROM Stealth (read from Launcher3's
+private .stealth_enrolled file synced by sys_cfg_ctl).
 """
 
 from pathlib import Path
@@ -30,52 +31,26 @@ def _find_shortcut_factory(aosp_root: Path) -> Path:
 
 
 SHORTCUT_CLASSES = """
-    private static boolean isStealthEligible(Context ctx, ItemInfo itemInfo) {
+    private static boolean isStealthEnrolled(Context ctx, ItemInfo itemInfo) {
         if (itemInfo == null || itemInfo.getTargetComponent() == null) return false;
         String pkg = itemInfo.getTargetComponent().getPackageName();
-        return pkg != null
-                && !"com.android.stealthprofiles".equals(pkg)
-                && !ctx.getPackageName().equals(pkg);
+        if (pkg == null || "com.android.stealthprofiles".equals(pkg)
+                || ctx.getPackageName().equals(pkg)) {
+            return false;
+        }
+        java.io.File f = new java.io.File(ctx.getFilesDir(), ".stealth_enrolled");
+        if (!f.isFile() || !f.canRead()) return false;
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (pkg.equals(line.trim())) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
-    public static class StealthSwitchShortcut extends SystemShortcut<Launcher> {
-        public StealthSwitchShortcut() {
-            super(R.drawable.ic_corp, R.string.app_info_drop_target_label);
-        }
-
-        @Override
-        public void setIconAndLabelFor(View iconView, android.widget.TextView labelView) {
-            iconView.setBackgroundResource(R.drawable.ic_corp);
-            labelView.setText("Switch Profile");
-        }
-
-        @Override
-        public void setIconAndContentDescriptionFor(android.widget.ImageView view) {
-            view.setImageResource(R.drawable.ic_corp);
-            view.setContentDescription("Switch Profile");
-        }
-
-        @Override
-        public View.OnClickListener getOnClickListener(Launcher launcher, ItemInfo itemInfo) {
-            if (!isStealthEligible(launcher, itemInfo)) return null;
-            final String pkg = itemInfo.getTargetComponent().getPackageName();
-            return (view) -> {
-                dismissTaskMenuView(launcher);
-                android.content.Intent i = new android.content.Intent();
-                i.setClassName("com.android.stealthprofiles",
-                        "com.android.stealthprofiles.ProfileQuickSwitchActivity");
-                i.putExtra("pkg", pkg);
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                try {
-                    launcher.startActivity(i);
-                } catch (Throwable ignored) {}
-            };
-        }
-    }
-
-    public static class StealthManageShortcut extends SystemShortcut<Launcher> {
-        public StealthManageShortcut() {
+    public static class StealthShortcut extends SystemShortcut<Launcher> {
+        public StealthShortcut() {
             super(R.drawable.ic_protected_locked, R.string.app_info_drop_target_label);
         }
 
@@ -93,20 +68,14 @@ SHORTCUT_CLASSES = """
 
         @Override
         public View.OnClickListener getOnClickListener(Launcher launcher, ItemInfo itemInfo) {
-            if (!isStealthEligible(launcher, itemInfo)) return null;
+            if (!isStealthEnrolled(launcher, itemInfo)) return null;
             final String pkg = itemInfo.getTargetComponent().getPackageName();
             return (view) -> {
                 dismissTaskMenuView(launcher);
                 android.content.Intent i = new android.content.Intent();
                 i.setClassName("com.android.stealthprofiles",
-                        "com.android.stealthprofiles.AppProfileDetailActivity");
+                        "com.android.stealthprofiles.ProfileQuickSwitchActivity");
                 i.putExtra("pkg", pkg);
-                try {
-                    android.content.pm.PackageManager pm = launcher.getPackageManager();
-                    android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                    i.putExtra("label", pm.getApplicationLabel(ai).toString());
-                    i.putExtra("uid", ai.uid);
-                } catch (Throwable ignored) {}
                 i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                         | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 try {
@@ -126,8 +95,8 @@ def apply_launcher(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
     res: List[PatchResult] = []
     res.append(apply_anchor_variants(
         sf,
-        "launcher.longpress_stealth_shortcuts",
-        "StealthSwitchShortcut",
+        "launcher.longpress_stealth_shortcut",
+        "StealthShortcut",
         [
             (
                 "shade-shortcut-factory",
@@ -139,8 +108,7 @@ def apply_launcher(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
                 "    }",
                 "        super(new BottomSheetShortcut(),\n"
                 "                new SystemShortcut.Widgets(),\n"
-                "                new StealthSwitchShortcut(),\n"
-                "                new StealthManageShortcut(),\n"
+                "                new StealthShortcut(),\n"
                 "                new SystemShortcut.Install(),\n"
                 "                new SystemShortcut.Uninstall(),\n"
                 "                new SystemShortcut.DismissPrediction());\n"
@@ -156,8 +124,7 @@ def apply_launcher(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
                 "    }",
                 "        this(new SystemShortcut.AppInfo(),\n"
                 "                new SystemShortcut.Widgets(),\n"
-                "                new StealthSwitchShortcut(),\n"
-                "                new StealthManageShortcut(),\n"
+                "                new StealthShortcut(),\n"
                 "                new SystemShortcut.Install(),\n"
                 "                new SystemShortcut.Uninstall(),\n"
                 "                new SystemShortcut.DismissPrediction());\n"
@@ -174,5 +141,5 @@ def audit_launcher(env: AospEnvironment) -> List[PatchResult]:
     if not sf.is_file():
         return []
     return [
-        audit_marker(sf, "launcher.longpress_stealth_shortcuts", "StealthSwitchShortcut"),
+        audit_marker(sf, "launcher.longpress_stealth_shortcut", "StealthShortcut"),
     ]

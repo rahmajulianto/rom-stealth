@@ -143,6 +143,32 @@ set_stealth_list_member() {
     fi
 }
 
+sync_launcher_enrolled() {
+    local LPKG="com.android.launcher3"
+    local LDIR="/data/data/$LPKG/files"
+    [ -d "/data/data/$LPKG" ] || return 0
+    local LUID LCTX
+    LUID="$(get_pkg_uid "$LPKG")"
+    [ -n "$LUID" ] && [ "$LUID" -ge 10000 ] 2>/dev/null || return 0
+    LCTX="$(read_path_ctx "/data/data/$LPKG")"
+    mkdir -p "$LDIR" 2>/dev/null
+    local TMP="$LDIR/.stealth_enrolled.tmp"
+    local DST="$LDIR/.stealth_enrolled"
+    : > "$TMP"
+    for d in "$STORE"/*; do
+        [ -d "$d" ] && [ -f "$d/meta.conf" ] || continue
+        basename "$d" >> "$TMP"
+    done
+    mv -f "$TMP" "$DST" 2>/dev/null
+    chown "$LUID:$LUID" "$LDIR" "$DST" 2>/dev/null
+    chmod 600 "$DST" 2>/dev/null
+    if [ -n "$LCTX" ]; then
+        chcon "$LCTX" "$LDIR" "$DST" 2>/dev/null
+    else
+        restorecon "$LDIR" "$DST" >/dev/null 2>&1
+    fi
+}
+
 sync_kernel_stealth_lists() {
     [ -w "$KERNEL_MAP" ] || return 0
     local CSV UIDS P U
@@ -466,6 +492,7 @@ publish_profile() {
             fi
         fi
     fi
+    sync_launcher_enrolled
 }
 
 ensure_default() {
@@ -1260,6 +1287,7 @@ cmd_sync_all() {
         [ -n "$ACT" ] && publish_profile "$PKG" "$ACT"
     done
     sync_kernel_stealth_lists
+    sync_launcher_enrolled
     echo "SYNC_ALL_OK"
 }
 
