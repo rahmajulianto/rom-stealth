@@ -27,5 +27,13 @@
             android:name=".DevicePickerActivity"
             android:label="Select Device Preset"
             android:exported="false" />
+
+        <activity
+            android:name=".ProfileQuickSwitchActivity"
+            android:label="Switch Profile"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:exported="true" />
     </application>
 </manifest>

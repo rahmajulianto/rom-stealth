@@ -43,6 +43,7 @@ public final class StealthProfileHook {
     private static volatile String sSpoofedModel = null;
     private static volatile String sSpoofedMfg = null;
     private static volatile String sRadioVersion = null;
+    private static volatile String sInstallerPkg = null;
     private static volatile byte[] sWidevineId = null;
     private static final Map<String, String> sProps = new HashMap<>();
 
@@ -114,6 +115,16 @@ public final class StealthProfileHook {
 
     public static String getSpoofedRadioVersion() {
         return (sEnrolled && !sStock && !TextUtils.isEmpty(sRadioVersion)) ? sRadioVersion : null;
+    }
+
+    public static String getSpoofedInstallerPackageName(String targetPkg, String orig) {
+        if (!sEnrolled || TextUtils.isEmpty(sInstallerPkg) || "system".equals(sInstallerPkg)) {
+            return orig;
+        }
+        if (sActivePkg != null && sActivePkg.equals(targetPkg)) {
+            return sInstallerPkg;
+        }
+        return orig;
     }
 
     public static boolean shouldIsolateScans() {
@@ -684,6 +695,10 @@ public final class StealthProfileHook {
         sHideApplist = "1".equals(map.get("HIDE_APPS")) || "1".equals(map.get("HIDE_APPLIST"));
         if (!TextUtils.isEmpty(map.get("SSAID"))) {
             sSsaid = map.get("SSAID");
+        }
+        String instPkg = map.get("INSTALLER_PKG");
+        if (!TextUtils.isEmpty(instPkg) && !"system".equals(instPkg)) {
+            sInstallerPkg = instPkg;
         }
 
         if (sStock) {

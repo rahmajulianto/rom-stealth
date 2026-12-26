@@ -275,7 +275,8 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
     _write(
         fwb / "core/java/android/app/ApplicationPackageManager.java",
         "            PackageInfo pi = mPM.getPackageInfo(packageName,\n                    updateFlagsForPackage(flags, userId), userId);\n"
-        "            if (pi != null) {\n                return pi;\n            }\n",
+        "            if (pi != null) {\n                return pi;\n            }\n"
+        "    public String getInstallerPackageName(String packageName) {\n        try {\n            return mPM.getInstallerPackageName(packageName);\n        } catch (RemoteException e) { throw e.rethrowFromSystemServer(); }\n    }\n",
     )
     _write(
         fwb / "core/java/android/os/Build.java",

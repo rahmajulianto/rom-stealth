@@ -54,6 +54,9 @@ public class AppProfileDetailActivity extends Activity {
     private Switch mSwNative;
     private Switch mSwHideApps;
     private Switch mSwClip;
+    private Switch mSwPrompt;
+    private TextView mTvInstallerVal;
+    private String mCurrentInstaller = "system";
     private TextView mBtnNewProfile;
     private TextView mBtnPreset;
     private TextView mBtnRegen;
@@ -215,6 +218,36 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative = addSwitchRow(root, "Deep Native Property Sync", "Syncs C/C++ getprop & kernel /proc identity", "DEEP_NATIVE");
         mSwHideApps = addSwitchRow(root, "Isolate Installed Apps", "Enrolls app in ROM Stealth Hide AppList", "HIDE_APPS");
         mSwClip = addSwitchRow(root, "Block Background Clipboard", "Denies READ_CLIPBOARD via AppOps", "CLIP_GUARD");
+        mSwPrompt = addSwitchRow(root, "Ask Profile on Home Tap", "Shows quick profile switcher when tapping app icon in Launcher", "PROMPT_ON_LAUNCH");
+
+        // Install Source row (Play Store / Huawei AppGallery / OEM stores)
+        LinearLayout instRow = new LinearLayout(this);
+        instRow.setOrientation(LinearLayout.HORIZONTAL);
+        instRow.setGravity(Gravity.CENTER_VERTICAL);
+        instRow.setMinimumHeight(ui.dp(64));
+        instRow.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        instRow.setClickable(true);
+        instRow.setFocusable(true);
+        LinearLayout instCol = new LinearLayout(this);
+        instCol.setOrientation(LinearLayout.VERTICAL);
+        TextView instTitle = new TextView(this);
+        instTitle.setText("Install Source (Store)");
+        instTitle.setTextColor(ui.textPrimary);
+        instTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        instCol.addView(instTitle);
+        mTvInstallerVal = new TextView(this);
+        mTvInstallerVal.setText("System Default");
+        mTvInstallerVal.setTextColor(ui.textSecondary);
+        mTvInstallerVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        mTvInstallerVal.setPadding(0, ui.dp(2), 0, 0);
+        instCol.addView(mTvInstallerVal);
+        instRow.addView(instCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView instChevron = ui.makeSoftBadge("CHANGE", false);
+        instRow.addView(instChevron);
+        instRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!mBusy) showInstallerDialog(); }
+        });
+        root.addView(instRow);
         root.addView(ui.makeDivider());
 
         // Section 3: Quick Actions
@@ -235,12 +268,26 @@ public class AppProfileDetailActivity extends Activity {
         mBtnLaunch.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent li = getPackageManager().getLaunchIntentForPackage(mPkg);
-                if (li != null) startActivity(li);
-                else Toast.makeText(AppProfileDetailActivity.this, "No launchable activity for this app", Toast.LENGTH_SHORT).show();
+                if (li != null) {
+                    li.putExtra("rom_stealth_direct_launch", true);
+                    startActivity(li);
+                } else {
+                    Toast.makeText(AppProfileDetailActivity.this, "No launchable activity for this app", Toast.LENGTH_SHORT).show();
+                }
             }
         });
         actRow.addView(mBtnLaunch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(actRow);
+
+        LinearLayout pinWrap = new LinearLayout(this);
+        pinWrap.setOrientation(LinearLayout.HORIZONTAL);
+        pinWrap.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(6));
+        TextView btnPin = ui.makePillButton("Pin Quick Switcher to Home", 0);
+        btnPin.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!mBusy) pinQuickSwitcherShortcut(); }
+        });
+        pinWrap.addView(btnPin, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(pinWrap);
 
         LinearLayout bkRow = new LinearLayout(this);
         bkRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -361,6 +408,7 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative.setEnabled(!busy);
         mSwHideApps.setEnabled(!busy);
         mSwClip.setEnabled(!busy);
+        if (mSwPrompt != null) mSwPrompt.setEnabled(!busy);
     }
 
     private void showError(String msg) {
@@ -540,8 +588,97 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative.setChecked("1".equals(st.get("DEEP_NATIVE")));
         mSwHideApps.setChecked("1".equals(st.get("HIDE_APPS")));
         mSwClip.setChecked("1".equals(st.get("CLIP_GUARD")));
+        if (mSwPrompt != null) mSwPrompt.setChecked("1".equals(st.get("PROMPT_ON_LAUNCH")));
+        mCurrentInstaller = (st.containsKey("INSTALLER_PKG") && !TextUtils.isEmpty(st.get("INSTALLER_PKG")))
+                ? st.get("INSTALLER_PKG") : "system";
+        if (mTvInstallerVal != null) {
+            mTvInstallerVal.setText(formatInstallerLabel(mCurrentInstaller));
+        }
 
         mSuppressEvents = false;
+    }
+
+    private static String formatInstallerLabel(String pkg) {
+        if ("com.android.vending".equals(pkg)) return "Google Play Store (com.android.vending)";
+        if ("com.huawei.appmarket".equals(pkg)) return "Huawei AppGallery (com.huawei.appmarket)";
+        if ("com.xiaomi.mipicks".equals(pkg)) return "Xiaomi GetApps (com.xiaomi.mipicks)";
+        if ("com.sec.android.app.samsungapps".equals(pkg)) return "Samsung Galaxy Store (com.sec.android.app.samsungapps)";
+        if ("com.heytap.market".equals(pkg)) return "OPPO App Market (com.heytap.market)";
+        if ("com.vivo.appstore".equals(pkg)) return "vivo App Store (com.vivo.appstore)";
+        if (TextUtils.isEmpty(pkg) || "system".equals(pkg)) return "System Default";
+        return pkg;
+    }
+
+    private void showInstallerDialog() {
+        final String[] labels = new String[] {
+            "Google Play Store (com.android.vending)",
+            "Huawei AppGallery (com.huawei.appmarket)",
+            "Xiaomi GetApps (com.xiaomi.mipicks)",
+            "Samsung Galaxy Store (com.sec.android.app.samsungapps)",
+            "OPPO App Market (com.heytap.market)",
+            "vivo App Store (com.vivo.appstore)",
+            "System Default (no override)"
+        };
+        final String[] values = new String[] {
+            "com.android.vending",
+            "com.huawei.appmarket",
+            "com.xiaomi.mipicks",
+            "com.sec.android.app.samsungapps",
+            "com.heytap.market",
+            "com.vivo.appstore",
+            "system"
+        };
+        int cur = 6;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(mCurrentInstaller)) { cur = i; break; }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Install Source (getInstallerPackageName)")
+                .setSingleChoiceItems(labels, cur, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        d.dismiss();
+                        runCtl("set-flag " + mPkg + " INSTALLER_PKG " + values[which],
+                                "Updating install source...",
+                                "Install Source: " + labels[which]);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void pinQuickSwitcherShortcut() {
+        try {
+            android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
+            if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                Toast.makeText(this, "Pinned shortcuts not supported by current launcher", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent launch = new Intent(this, ProfileQuickSwitchActivity.class);
+            launch.setAction("com.android.stealthprofiles.ACTION_QUICK_SWITCH");
+            launch.putExtra("pkg", mPkg);
+            launch.putExtra("label", mLabel);
+
+            android.graphics.drawable.Icon icon = null;
+            try {
+                Drawable d = getPackageManager().getApplicationIcon(mPkg);
+                int sz = ui.dp(48);
+                android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+                d.setBounds(0, 0, sz, sz);
+                d.draw(c);
+                icon = android.graphics.drawable.Icon.createWithBitmap(bmp);
+            } catch (Throwable ignored) {}
+
+            android.content.pm.ShortcutInfo.Builder b = new android.content.pm.ShortcutInfo.Builder(
+                    this, "stealth_qs_" + mPkg)
+                    .setShortLabel((mLabel != null ? mLabel : mPkg) + " (Profiles)")
+                    .setIntent(launch);
+            if (icon != null) b.setIcon(icon);
+            sm.requestPinShortcut(b.build(), null);
+            Toast.makeText(this, "Quick Switcher shortcut requested for Home screen", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Pin failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private int dpCompat(int v) { return ui.dp(v); }

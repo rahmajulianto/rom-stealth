@@ -47,6 +47,7 @@ from userspace.servicemanager.patch_servicemanager import apply_servicemanager, 
 from userspace.framework.patch_framework import apply_framework, audit_framework
 from userspace.services.patch_services import apply_services, audit_services
 from userspace.settings_ui.patch_settings import apply_settings_ui, audit_settings_ui
+from userspace.launcher.patch_launcher import apply_launcher, audit_launcher
 
 
 def apply_native(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
@@ -108,6 +109,7 @@ MODULE_APPLIERS = {
     "framework": apply_framework,
     "services": apply_services,
     "settings_ui": apply_settings_ui,
+    "launcher": apply_launcher,
     "native": apply_native,
     "app": apply_app,
 }
@@ -120,6 +122,7 @@ MODULE_AUDITORS = {
     "framework": audit_framework,
     "services": audit_services,
     "settings_ui": audit_settings_ui,
+    "launcher": audit_launcher,
     "native": audit_native,
     "app": audit_app,
 }

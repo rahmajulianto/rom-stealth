@@ -171,10 +171,12 @@ apply_runtime_flags() {
     [ -f "$CONF" ] || return 0
     HA="$(sed -n 's/^HIDE_APPS=//p' "$CONF" | head -n 1)"
     CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF" | head -n 1)"
+    PL="$(sed -n 's/^PROMPT_ON_LAUNCH=//p' "$CONF" | head -n 1)"
 
     set_stealth_list_member rom_stealth_hide_dev_apps "$PKG" 1
     set_stealth_list_member rom_stealth_hide_a11y_apps "$PKG" 1
     set_stealth_list_member rom_stealth_hide_applist_apps "$PKG" "${HA:-1}"
+    set_stealth_list_member rom_stealth_prompt_apps "$PKG" "${PL:-0}"
 
     if [ "${CG:-1}" = "1" ]; then
         appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
@@ -342,11 +344,11 @@ write_preset() {
                     DEVICE="${FP_DEV:-$DB_DEV}"
                     BOARD="$DEVICE"
                     case "$DB_BRAND" in
-                        Google)  HARDWARE="$DEVICE"; PLATFORM="gs101"; CPU_HW="Google_Tensor"; RAM_MB="8192" ;;
-                        Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450"; RAM_MB="8192" ;;
-                        Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA"; RAM_MB="6144" ;;
-                        HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990"; RAM_MB="8192" ;;
-                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA"; RAM_MB="8192" ;;
+                        Google)  HARDWARE="$DEVICE"; PLATFORM="gs101"; CPU_HW="Google_Tensor"; RAM_MB="8192"; DEF_INST="com.android.vending" ;;
+                        Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450"; RAM_MB="8192"; DEF_INST="com.android.vending" ;;
+                        Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA"; RAM_MB="6144"; DEF_INST="com.android.vending" ;;
+                        HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990"; RAM_MB="8192"; DEF_INST="com.huawei.appmarket" ;;
+                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA"; RAM_MB="8192"; DEF_INST="com.android.vending" ;;
                     esac
                 fi
             else
@@ -359,6 +361,15 @@ write_preset() {
     esac
 
     UPTIME_OFF=$(( (0x$(rand_hex 2) % 60000) + 1800 ))
+
+    PREV_INST=""
+    PREV_PL=""
+    if [ -f "$CONF" ]; then
+        PREV_INST="$(sed -n 's/^INSTALLER_PKG=//p' "$CONF" | head -n 1)"
+        PREV_PL="$(sed -n 's/^PROMPT_ON_LAUNCH=//p' "$CONF" | head -n 1)"
+    fi
+    INSTALLER_PKG="${PREV_INST:-${DEF_INST:-system}}"
+    PROMPT_ON_LAUNCH="${PREV_PL:-0}"
 
     cat > "$CONF" << EOF
 PRESET=$PRESET
@@ -379,6 +390,8 @@ HARDWARE=$HARDWARE
 FINGERPRINT=$FP
 SERIAL=$SERIAL
 MEDIA_DRM_ID=$MEDIA_DRM_ID
+INSTALLER_PKG=$INSTALLER_PKG
+PROMPT_ON_LAUNCH=$PROMPT_ON_LAUNCH
 HIDE_APPS=$HIDE_APPS
 CLIP_GUARD=$CLIP_GUARD
 DEEP_NATIVE=$DEEP_NATIVE
@@ -631,6 +644,9 @@ cmd_set_flag() {
         printf '%s=%s\n' "$KEY" "$VAL" >> "$CONF"
     fi
     publish_profile "$PKG" "$ACT"
+    if [ "$KEY" = "INSTALLER_PKG" ] || [ "$KEY" = "DEEP_NATIVE" ]; then
+        am force-stop "$PKG" >/dev/null 2>&1
+    fi
     echo "FLAG_SET:$PKG:$KEY=$VAL"
 }
 

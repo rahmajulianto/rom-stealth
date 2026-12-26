@@ -109,6 +109,20 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_ApplicationPackageManager.patch",
     ))
 
+    res.append(apply_anchor_variants(
+        apm,
+        "framework.APM.getInstallerPackageName",
+        "StealthProfileHook.getSpoofedInstallerPackageName(",
+        [
+            (
+                "aosp10..12-getInstallerPackageName",
+                "    public String getInstallerPackageName(String packageName) {\n        try {\n            return mPM.getInstallerPackageName(packageName);",
+                "    public String getInstallerPackageName(String packageName) {\n        try {\n            return StealthProfileHook.getSpoofedInstallerPackageName(packageName, mPM.getInstallerPackageName(packageName));",
+            ),
+        ],
+        dry_run=dry_run,
+    ))
+
     # 4. Build.java: getSerial() & getRadioVersion()
     bld = fwb / "core/java/android/os/Build.java"
     res.append(apply_anchor_variants(
@@ -471,6 +485,7 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook", "buildOemPlatformSignature"),
         audit_marker(fwb / "core/java/android/app/ActivityThread.java", "framework.ActivityThread", "StealthProfileHook.applyForPackage"),
         audit_marker(fwb / "core/java/android/app/ApplicationPackageManager.java", "framework.APM", "StealthProfileHook.filterPackageInfo"),
+        audit_marker(fwb / "core/java/android/app/ApplicationPackageManager.java", "framework.APM.getInstallerPackageName", "getSpoofedInstallerPackageName"),
         audit_marker(fwb / "core/java/android/os/Build.java", "framework.Build", "getSpoofedSerial"),
         audit_marker(fwb / "core/java/android/os/Build.java", "framework.Build.getRadioVersion", "getSpoofedRadioVersion"),
         audit_marker(fwb / "core/java/android/os/SystemProperties.java", "framework.SystemProperties", "filterSystemProperty"),

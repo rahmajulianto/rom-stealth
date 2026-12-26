@@ -1,8 +1,8 @@
 {
   "profiles": {
     "full": {
-      "description": "Complete ROM Stealth suite: kernel + bionic + init + servicemanager + framework + services + Settings UI + native + AppProfiles",
-      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "settings_ui", "native", "app"]
+      "description": "Complete ROM Stealth suite: kernel + bionic + init + servicemanager + framework + services + Settings UI + Launcher quick switcher + native + AppProfiles",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "native", "app"]
     },
     "kernel-only": {
       "description": "Kernel stealth hooks only (SELinux oracle/seqno, prop_area shadow, /data/local/tmp ino, path/VMA/JDWP/SoC stealth)",
@@ -10,7 +10,7 @@
     },
     "userspace-only": {
       "description": "All userspace components without touching kernel tree",
-      "modules": ["bionic", "init", "servicemanager", "framework", "services", "settings_ui", "native", "app"]
+      "modules": ["bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "native", "app"]
     },
     "no-ui": {
       "description": "Headless ROM Stealth (kernel + bionic + init + servicemanager + framework + services + native) without Settings UI changes",
