@@ -54,7 +54,6 @@ public class AppProfileDetailActivity extends Activity {
     private Switch mSwNative;
     private Switch mSwHideApps;
     private Switch mSwClip;
-    private Switch mSwPrompt;
     private TextView mTvInstallerVal;
     private String mCurrentInstaller = "system";
     private TextView mBtnNewProfile;
@@ -218,7 +217,6 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative = addSwitchRow(root, "Deep Native Property Sync", "Syncs C/C++ getprop & kernel /proc identity", "DEEP_NATIVE");
         mSwHideApps = addSwitchRow(root, "Isolate Installed Apps", "Enrolls app in ROM Stealth Hide AppList", "HIDE_APPS");
         mSwClip = addSwitchRow(root, "Block Background Clipboard", "Denies READ_CLIPBOARD via AppOps", "CLIP_GUARD");
-        mSwPrompt = addSwitchRow(root, "Ask Profile on Home Tap", "Shows quick profile switcher when tapping app icon in Launcher", "PROMPT_ON_LAUNCH");
 
         // Install Source row (Play Store / Huawei AppGallery / OEM stores)
         LinearLayout instRow = new LinearLayout(this);
@@ -408,7 +406,6 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative.setEnabled(!busy);
         mSwHideApps.setEnabled(!busy);
         mSwClip.setEnabled(!busy);
-        if (mSwPrompt != null) mSwPrompt.setEnabled(!busy);
     }
 
     private void showError(String msg) {
@@ -588,7 +585,6 @@ public class AppProfileDetailActivity extends Activity {
         mSwNative.setChecked("1".equals(st.get("DEEP_NATIVE")));
         mSwHideApps.setChecked("1".equals(st.get("HIDE_APPS")));
         mSwClip.setChecked("1".equals(st.get("CLIP_GUARD")));
-        if (mSwPrompt != null) mSwPrompt.setChecked("1".equals(st.get("PROMPT_ON_LAUNCH")));
         mCurrentInstaller = (st.containsKey("INSTALLER_PKG") && !TextUtils.isEmpty(st.get("INSTALLER_PKG")))
                 ? st.get("INSTALLER_PKG") : "system";
         if (mTvInstallerVal != null) {

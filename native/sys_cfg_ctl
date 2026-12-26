@@ -171,12 +171,11 @@ apply_runtime_flags() {
     [ -f "$CONF" ] || return 0
     HA="$(sed -n 's/^HIDE_APPS=//p' "$CONF" | head -n 1)"
     CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF" | head -n 1)"
-    PL="$(sed -n 's/^PROMPT_ON_LAUNCH=//p' "$CONF" | head -n 1)"
 
     set_stealth_list_member rom_stealth_hide_dev_apps "$PKG" 1
     set_stealth_list_member rom_stealth_hide_a11y_apps "$PKG" 1
     set_stealth_list_member rom_stealth_hide_applist_apps "$PKG" "${HA:-1}"
-    set_stealth_list_member rom_stealth_prompt_apps "$PKG" "${PL:-0}"
+    set_stealth_list_member rom_stealth_prompt_apps "$PKG" 1
 
     if [ "${CG:-1}" = "1" ]; then
         appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
@@ -193,7 +192,7 @@ harden_app_perms_and_stealth() {
     appops set "$PKG" WRITE_EXTERNAL_STORAGE ignore >/dev/null 2>&1
     appops set "$PKG" LEGACY_STORAGE ignore >/dev/null 2>&1
 
-    for skey in rom_stealth_hide_dev_apps rom_stealth_hide_applist_apps rom_stealth_hide_a11y_apps; do
+    for skey in rom_stealth_hide_dev_apps rom_stealth_hide_applist_apps rom_stealth_hide_a11y_apps rom_stealth_prompt_apps; do
         set_stealth_list_member "$skey" "$PKG" 1
     done
     appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
@@ -369,7 +368,7 @@ write_preset() {
         PREV_PL="$(sed -n 's/^PROMPT_ON_LAUNCH=//p' "$CONF" | head -n 1)"
     fi
     INSTALLER_PKG="${PREV_INST:-${DEF_INST:-system}}"
-    PROMPT_ON_LAUNCH="${PREV_PL:-0}"
+    PROMPT_ON_LAUNCH="1"
 
     cat > "$CONF" << EOF
 PRESET=$PRESET
@@ -696,6 +695,16 @@ cmd_status() {
     ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
     echo "PROTECTED=1"
     [ -f "$PDIR/$ACT/profile.conf" ] && cat "$PDIR/$ACT/profile.conf"
+    PMETA=""
+    PROFS_CSV="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf" | head -n 1)"
+    for PN in $(printf '%s' "$PROFS_CSV" | tr ',' ' '); do
+        [ -n "$PN" ] || continue
+        PM="$(sed -n 's/^MODEL=//p' "$PDIR/$PN/profile.conf" 2>/dev/null | head -n 1)"
+        PP="$(sed -n 's/^PRESET=//p' "$PDIR/$PN/profile.conf" 2>/dev/null | head -n 1)"
+        [ -z "$PM" ] && PM="Stock"
+        PMETA="${PMETA:+$PMETA;}${PN}|${PM}|${PP:-stock}"
+    done
+    echo "PROFILE_META=$PMETA"
 }
 
 cmd_list_summary() {

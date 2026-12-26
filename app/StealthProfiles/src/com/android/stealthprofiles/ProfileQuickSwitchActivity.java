@@ -4,9 +4,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -20,28 +24,26 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.RadioButton;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Lightweight translucent bottom-sheet profile picker triggered directly when
- * tapping a target app icon on the Home screen / App Drawer or pinned shortcut.
+ * Sleek bottom-sheet profile picker triggered automatically when tapping an
+ * enrolled app icon on the Home screen / App Drawer or pinned shortcut.
  */
 public class ProfileQuickSwitchActivity extends Activity {
     private UiKit ui;
     private String mPkg;
     private String mLabel;
     private String mActiveProfile = "default";
-    private final List<String> mProfiles = new ArrayList<String>();
     private LinearLayout mListContainer;
     private LinearLayout mBusyRow;
     private TextView mBusyText;
     private TextView mSubtitle;
+    private TextView mBtnNew;
     private boolean mBusy = false;
 
     @Override
@@ -71,9 +73,17 @@ public class ProfileQuickSwitchActivity extends Activity {
         if (w != null) {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(ui.bg);
             WindowManager.LayoutParams lp = w.getAttributes();
-            lp.dimAmount = 0.55f;
+            lp.dimAmount = ui.dark ? 0.65f : 0.45f;
             w.setAttributes(lp);
+            if (Build.VERSION.SDK_INT >= 26) {
+                int flags = w.getDecorView().getSystemUiVisibility();
+                if (ui.dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                w.getDecorView().setSystemUiVisibility(flags);
+            }
         }
 
         FrameLayout backdrop = new FrameLayout(this);
@@ -82,52 +92,73 @@ public class ProfileQuickSwitchActivity extends Activity {
             @Override public void onClick(View v) { if (!mBusy) finish(); }
         });
 
+        // Edge-to-edge modern bottom sheet (rounded top corners only)
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(ui.roundedSurface(ui.bg, 0, 26));
-        sheet.setPadding(ui.dp(20), ui.dp(14), ui.dp(20), ui.dp(20));
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(ui.bg);
+        float topR = ui.dp(28);
+        sheetBg.setCornerRadii(new float[] { topR, topR, topR, topR, 0f, 0f, 0f, 0f });
+        if (ui.dark) {
+            sheetBg.setStroke(ui.dp(1), ui.divider);
+        }
+        sheet.setBackground(sheetBg);
+        sheet.setElevation(ui.dp(16));
+        sheet.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(24));
         sheet.setClickable(true);
 
-        // Drag handle
+        // Centered pill handle
         View handle = new View(this);
-        handle.setBackground(ui.roundedSurface(ui.divider, 0, 4));
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
+        handle.setBackground(ui.roundedSurface(ui.dark ? 0xFF3E444D : 0xFFD5DCE2, 0, 3));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(4));
         hlp.gravity = Gravity.CENTER_HORIZONTAL;
-        hlp.bottomMargin = ui.dp(14);
+        hlp.bottomMargin = ui.dp(18);
         sheet.addView(handle, hlp);
 
-        // Header
+        // Header: App Icon + Title/Subtitle + Settings button
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         if (appIcon != null) {
+            FrameLayout iconFrame = new FrameLayout(this);
+            iconFrame.setBackground(ui.roundedSurface(ui.cardBg, ui.chipBorder, 14));
+            iconFrame.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(appIcon);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42));
-            ilp.rightMargin = ui.dp(12);
-            hdr.addView(iv, ilp);
+            iconFrame.addView(iv, new FrameLayout.LayoutParams(ui.dp(34), ui.dp(34)));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ilp.rightMargin = ui.dp(14);
+            hdr.addView(iconFrame, ilp);
         }
+
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         TextView tvTitle = new TextView(this);
         tvTitle.setText(mLabel);
         tvTitle.setTextColor(ui.textPrimary);
-        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setSingleLine(true);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(tvTitle);
 
         mSubtitle = new TextView(this);
-        mSubtitle.setText("Choose profile to launch");
+        mSubtitle.setText("Choose profile to open");
         mSubtitle.setTextColor(ui.textSecondary);
-        mSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        mSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        mSubtitle.setPadding(0, ui.dp(2), 0, 0);
         titles.addView(mSubtitle);
         hdr.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView btnManage = ui.makePillButton("Manage", 0);
-        btnManage.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8));
-        btnManage.setOnClickListener(new View.OnClickListener() {
+        TextView btnSettings = new TextView(this);
+        btnSettings.setText("Manage");
+        btnSettings.setTextColor(ui.textPrimary);
+        btnSettings.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        btnSettings.setTypeface(null, Typeface.BOLD);
+        btnSettings.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8));
+        btnSettings.setBackground(makeRippleCard(ui.cardBg, ui.chipBorder, 20));
+        btnSettings.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (mBusy) return;
                 Intent i = new Intent(ProfileQuickSwitchActivity.this, AppProfileDetailActivity.class);
@@ -137,67 +168,87 @@ public class ProfileQuickSwitchActivity extends Activity {
                 finish();
             }
         });
-        hdr.addView(btnManage);
+        hdr.addView(btnSettings);
         sheet.addView(hdr);
+
+        // Subtle divider
+        View div = new View(this);
+        div.setBackgroundColor(ui.divider);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1));
+        dlp.topMargin = ui.dp(16);
+        dlp.bottomMargin = ui.dp(14);
+        sheet.addView(div, dlp);
 
         // Busy row
         mBusyRow = new LinearLayout(this);
         mBusyRow.setOrientation(LinearLayout.HORIZONTAL);
         mBusyRow.setGravity(Gravity.CENTER_VERTICAL);
-        mBusyRow.setPadding(0, ui.dp(10), 0, ui.dp(4));
+        mBusyRow.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(10));
         mBusyRow.setVisibility(View.GONE);
         mBusyRow.addView(new ProgressBar(this, null, android.R.attr.progressBarStyleSmall));
         mBusyText = new TextView(this);
         mBusyText.setTextColor(ui.accentSoftText);
         mBusyText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        mBusyText.setTypeface(null, Typeface.BOLD);
         mBusyText.setPadding(ui.dp(10), 0, 0, 0);
         mBusyRow.addView(mBusyText);
         sheet.addView(mBusyRow);
 
-        // Scrollable profile list
+        // Scrollable profile list (bounded height so sheet stays crisp)
         ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         mListContainer = new LinearLayout(this);
         mListContainer.setOrientation(LinearLayout.VERTICAL);
-        mListContainer.setPadding(0, ui.dp(12), 0, ui.dp(12));
         sv.addView(mListContainer);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         svLp.weight = 1f;
         sheet.addView(sv, svLp);
 
-        // Footer action row: + New Profile | Cancel
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, ui.dp(6), 0, 0);
-
-        TextView btnNew = ui.makePillButton("+ New Profile", 1);
-        btnNew.setOnClickListener(new View.OnClickListener() {
+        // Full-width primary "+ New Profile" CTA
+        mBtnNew = new TextView(this);
+        mBtnNew.setText("+ New Profile");
+        mBtnNew.setTextColor(ui.onAccent);
+        mBtnNew.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        mBtnNew.setTypeface(null, Typeface.BOLD);
+        mBtnNew.setGravity(Gravity.CENTER);
+        mBtnNew.setMinHeight(ui.dp(48));
+        mBtnNew.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(12));
+        mBtnNew.setBackground(makeRippleCard(ui.accent, 0, 24));
+        mBtnNew.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (!mBusy) showQuickCreateDialog(); }
         });
-        LinearLayout.LayoutParams f1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        f1.rightMargin = ui.dp(10);
-        footer.addView(btnNew, f1);
-
-        TextView btnCancel = ui.makePillButton("Cancel", 0);
-        btnCancel.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { if (!mBusy) finish(); }
-        });
-        footer.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
-        sheet.addView(footer);
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nLp.topMargin = ui.dp(10);
+        sheet.addView(mBtnNew, nLp);
 
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        slp.setMargins(ui.dp(12), ui.dp(48), ui.dp(12), ui.dp(18));
         backdrop.addView(sheet, slp);
         setContentView(backdrop);
 
         loadProfiles();
     }
 
+    private Drawable makeRippleCard(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(ui.dp(radiusDp));
+        bg.setColor(fillColor);
+        if (strokeColor != 0) {
+            bg.setStroke(ui.dp(1), strokeColor);
+        }
+        GradientDrawable mask = new GradientDrawable();
+        mask.setCornerRadius(ui.dp(radiusDp));
+        mask.setColor(0xFFFFFFFF);
+        return new RippleDrawable(ColorStateList.valueOf(ui.ripple), bg, mask);
+    }
+
     private void setBusy(boolean busy, String msg) {
         mBusy = busy;
         mBusyRow.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (msg != null) mBusyText.setText(msg);
+        if (mBtnNew != null) mBtnNew.setAlpha(busy ? 0.5f : 1.0f);
     }
 
     private void loadProfiles() {
@@ -218,43 +269,94 @@ public class ProfileQuickSwitchActivity extends Activity {
 
     private void bindProfiles(Map<String, String> st) {
         mListContainer.removeAllViews();
-        mProfiles.clear();
         mActiveProfile = st.containsKey("ACTIVE") ? st.get("ACTIVE") : "default";
         String profs = st.containsKey("PROFILES") ? st.get("PROFILES") : "default";
-        String model = st.containsKey("MODEL") ? st.get("MODEL") : "Stock";
-        mSubtitle.setText("Active: " + mActiveProfile + " • " + model);
+        String activeModel = st.containsKey("MODEL") ? st.get("MODEL") : "Stock";
 
-        for (String rawName : profs.split(",")) {
+        // Parse per-profile device models from PROFILE_META
+        Map<String, String> modelMap = new HashMap<String, String>();
+        String meta = st.get("PROFILE_META");
+        if (!TextUtils.isEmpty(meta)) {
+            for (String entry : meta.split(";")) {
+                String[] parts = entry.split("\\|");
+                if (parts.length >= 2) {
+                    modelMap.put(parts[0].trim(), parts[1].trim());
+                }
+            }
+        }
+
+        String[] arr = profs.split(",");
+        int count = 0;
+        for (String p : arr) {
+            if (!p.trim().isEmpty()) count++;
+        }
+        mSubtitle.setText(count + (count == 1 ? " profile" : " profiles") + " • Tap to launch");
+
+        for (String rawName : arr) {
             final String pname = rawName.trim();
             if (pname.isEmpty()) continue;
-            mProfiles.add(pname);
             final boolean isActive = pname.equals(mActiveProfile);
+            String pModel = modelMap.containsKey(pname) ? modelMap.get(pname) : (isActive ? activeModel : "Isolated");
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-            row.setBackground(ui.roundedSurface(isActive ? ui.accentSoftBg : ui.cardBg, 0, 16));
+            row.setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14));
+            row.setBackground(makeRippleCard(
+                    isActive ? ui.accentSoftBg : ui.cardBg,
+                    isActive ? ui.accent : ui.chipBorder,
+                    18));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = ui.dp(8);
+            rlp.bottomMargin = ui.dp(10);
 
-            RadioButton rb = new RadioButton(this);
-            rb.setChecked(isActive);
-            rb.setClickable(false);
-            rb.setFocusable(false);
-            row.addView(rb);
+            // Clean circular avatar badge (replaces mismatched green RadioButton)
+            TextView avatar = new TextView(this);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setText(isActive ? "\u2713" : pname.substring(0, 1).toUpperCase(java.util.Locale.US));
+            avatar.setTextColor(isActive ? ui.onAccent : ui.textSecondary);
+            avatar.setTextSize(TypedValue.COMPLEX_UNIT_SP, isActive ? 15 : 14);
+            avatar.setTypeface(null, Typeface.BOLD);
+            GradientDrawable avBg = new GradientDrawable();
+            avBg.setShape(GradientDrawable.OVAL);
+            avBg.setColor(isActive ? ui.accent : ui.neutralPillBg);
+            avatar.setBackground(avBg);
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
+            avLp.rightMargin = ui.dp(12);
+            row.addView(avatar, avLp);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
 
             TextView tvName = new TextView(this);
             tvName.setText(pname);
             tvName.setTextColor(ui.textPrimary);
             tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            tvName.setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
-            tvName.setPadding(ui.dp(10), 0, ui.dp(8), 0);
-            row.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tvName.setTypeface(null, Typeface.BOLD);
+            tvName.setSingleLine(true);
+            tvName.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(tvName);
 
-            TextView badge = ui.makeSoftBadge(isActive ? "LAUNCH" : "SWITCH", isActive);
-            row.addView(badge);
+            TextView tvSub = new TextView(this);
+            tvSub.setText(pModel + (isActive ? " • Active" : ""));
+            tvSub.setTextColor(isActive ? ui.accentSoftText : ui.textSecondary);
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tvSub.setSingleLine(true);
+            tvSub.setEllipsize(TextUtils.TruncateAt.END);
+            tvSub.setPadding(0, ui.dp(2), 0, 0);
+            info.addView(tvSub);
+
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView actionPill = new TextView(this);
+            actionPill.setText(isActive ? "Open" : "Switch");
+            actionPill.setTextColor(isActive ? ui.onAccent : ui.textPrimary);
+            actionPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            actionPill.setTypeface(null, Typeface.BOLD);
+            actionPill.setPadding(ui.dp(14), ui.dp(7), ui.dp(14), ui.dp(7));
+            actionPill.setBackground(ui.roundedSurface(
+                    isActive ? ui.accent : ui.neutralPillBg, 0, 16));
+            row.addView(actionPill);
 
             row.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -300,9 +402,9 @@ public class ProfileQuickSwitchActivity extends Activity {
         wrap.addView(et);
 
         new AlertDialog.Builder(this)
-                .setTitle("Create & Launch Profile")
+                .setTitle("New Profile for " + mLabel)
                 .setView(wrap)
-                .setPositiveButton("Create & Launch", new DialogInterface.OnClickListener() {
+                .setPositiveButton("Create & Open", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         final String name = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_-]", "");
                         if (name.isEmpty()) {
