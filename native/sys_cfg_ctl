@@ -441,9 +441,14 @@ publish_profile() {
         HW_VAL="$(sed -n 's/^CPU_HW=//p' "$CONF" | head -n 1)"
         PRESET_VAL="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
         if [ -w "$KERNEL_MAP" ]; then
-            if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ] && [ -n "$SOC_HEX" ]; then
-                [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
-                printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
+            if [ "${DN_VAL:-1}" = "1" ] && [ -n "$SOC_HEX" ]; then
+                if [ "$PRESET_VAL" = "stock" ]; then
+                    detect_host_device
+                    printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                else
+                    [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
+                    printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
+                fi
             else
                 printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
             fi
