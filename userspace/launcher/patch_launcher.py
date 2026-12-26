@@ -133,6 +133,25 @@ def apply_launcher(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
         ],
         dry_run=dry_run,
     ))
+    # Fix upstream Launcher3 NPE in SystemShortcut.Uninstall on pinned shortcuts (null targetComponent)
+    ss = env.aosp_root / "packages/apps/Launcher3/src/com/android/launcher3/popup/SystemShortcut.java"
+    if ss.is_file():
+        res.append(apply_anchor_variants(
+            ss,
+            "launcher.uninstall_null_guard",
+            "if (itemInfo == null || itemInfo.getTargetComponent() == null) return null;",
+            [
+                (
+                    "launcher3-uninstall-null-check",
+                    "            // Get application information.\n"
+                    "            String packageName = itemInfo.getTargetComponent().getPackageName();",
+                    "            // Get application information.\n"
+                    "            if (itemInfo == null || itemInfo.getTargetComponent() == null) return null;\n"
+                    "            String packageName = itemInfo.getTargetComponent().getPackageName();",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
     return res
 
 
