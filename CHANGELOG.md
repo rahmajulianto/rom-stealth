@@ -2,6 +2,16 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
+## [v31.1] - 2026-12-26
+
+### Added
+- **10 reference unified diffs (`kernel/patches/reference-4.4-sdm660/`)**: Menambahkan diff referensi asli dari kernel `v31` terverifikasi untuk `drivers_char_random.c.patch`, `drivers_soc_qcom_socinfo.c.patch`, `fs_proc_meminfo.c.patch`, `fs_proc_stat.c.patch`, `fs_proc_version.c.patch`, `fs_readdir.c.patch`, `net_core_dev_ioctl.c.patch`, `net_core_net-sysfs.c.patch`, `net_ipv4_arp.c.patch`, serta memperbarui `kernel_sys.c.patch` (`newuname`).
+- **Audit framework lengkap (`userspace/framework/patch_framework.py`)**: Memperluas `audit_framework()` dari 10 menjadi 20 pemeriksaan marker agar mencakup `Build.getRadioVersion`, `TelephonyManager.getAllCellInfo`, `WifiInfo`, `WifiManager`, `KeyguardManager`, `Sensor`, `MediaDrm` (Java + JNI), `Debug`, dan `ContentResolver`.
+- **Dokumentasi sinkron**: Menyelaraskan `COMPATIBILITY.md` dan `DETECTOR_MATRIX.md` dengan seluruh hook `v28` sampai `v31`.
+
+### Fixed
+- **Preset `RAM_MB` (`native/sys_cfg_ctl`)**: Mengisi nilai `RAM_MB` realistis (`6144` / `8192` MB) sesuai kelas SoC/brand pada preset `db:*` agar scaling `/proc/meminfo` di kernel aktif saat profil non-stock dipilih (sebelumnya selalu `0`).
+
 ## [v31] - 2026-12-26 (`9575a9f`)
 
 ### Fixed

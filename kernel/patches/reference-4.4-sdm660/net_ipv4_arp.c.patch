@@ -1,0 +1,33 @@
+diff --git a/net/ipv4/arp.c b/net/ipv4/arp.c
+index f1e30ff3..a905ffdf 100644
+--- a/net/ipv4/arp.c
++++ b/net/ipv4/arp.c
+@@ -93,6 +93,9 @@
+ #include <linux/if_arp.h>
+ #include <linux/skbuff.h>
+ #include <linux/proc_fs.h>
++#include <linux/cred.h>
++#include <linux/uidgid.h>
++#include <linux/rom_stealth.h>
+ #include <linux/seq_file.h>
+ #include <linux/stat.h>
+ #include <linux/init.h>
+@@ -1358,12 +1361,18 @@ static int arp_seq_show(struct seq_file *seq, void *v)
+ 		seq_puts(seq, "IP address       HW type     Flags       "
+ 			      "HW address            Mask     Device\n");
+ 	} else {
++		u32 _suid = from_kuid(&init_user_ns, current_uid());
++		char _bid[48];
++		if (_suid >= 10000U && stealth_lookup_boot_id(_suid, _bid, sizeof(_bid))) /* rom_stealth_hide_arp */
++			return 0;
++		{
+ 		struct neigh_seq_state *state = seq->private;
+ 
+ 		if (state->flags & NEIGH_SEQ_IS_PNEIGH)
+ 			arp_format_pneigh_entry(seq, v);
+ 		else
+ 			arp_format_neigh_entry(seq, v);
++		}
+ 	}
+ 
+ 	return 0;

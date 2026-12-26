@@ -1,0 +1,29 @@
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index b5c910f6..4d9baba3 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -25,6 +25,9 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/sys_soc.h>
++#include <linux/cred.h>
++#include <linux/uidgid.h>
++#include <linux/rom_stealth.h>
+ #include <linux/slab.h>
+ #include <linux/stat.h>
+ #include <linux/string.h>
+@@ -882,6 +885,14 @@ msm_get_serial_number(struct device *dev,
+ 			struct device_attribute *attr,
+ 			char *buf)
+ {
++	u32 _suid = from_kuid(&init_user_ns, current_uid());
++	char _sser[32];
++	if (_suid >= 10000U && stealth_lookup_soc_serial(_suid, _sser, sizeof(_sser))) {
++		u32 _sval = 0;
++		if (kstrtou32(_sser, 16, &_sval) == 0 && _sval > 0)
++			return snprintf(buf, PAGE_SIZE, "%u\n", _sval);
++		return snprintf(buf, PAGE_SIZE, "%s\n", _sser);
++	}
+ 	return snprintf(buf, PAGE_SIZE, "%u\n",
+ 		socinfo_get_serial_number());
+ }

@@ -1,0 +1,32 @@
+diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
+index 83720460..61227a18 100644
+--- a/fs/proc/meminfo.c
++++ b/fs/proc/meminfo.c
+@@ -6,6 +6,9 @@
+ #include <linux/mman.h>
+ #include <linux/mmzone.h>
+ #include <linux/proc_fs.h>
++#include <linux/cred.h>
++#include <linux/uidgid.h>
++#include <linux/rom_stealth.h>
+ #include <linux/quicklist.h>
+ #include <linux/seq_file.h>
+ #include <linux/swap.h>
+@@ -49,6 +52,17 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 		pages[lru] = global_page_state(NR_LRU_BASE + lru);
+ 
+ 	available = si_mem_available();
++	{
++		u32 _suid = from_kuid(&init_user_ns, current_uid());
++		u32 _ram_mb = 0;
++		if (_suid >= 10000U && stealth_lookup_ram_mb(_suid, &_ram_mb) && _ram_mb >= 512 && i.totalram > 0) {
++			unsigned long _target_pages = ((unsigned long)_ram_mb) << (20 - PAGE_SHIFT);
++			unsigned long _orig_total = i.totalram;
++			i.totalram = _target_pages;
++			i.freeram = (unsigned long)(((u64)i.freeram * _target_pages) / _orig_total);
++			available = (long)(((u64)available * _target_pages) / _orig_total);
++		}
++	}
+ 
+ 	/*
+ 	 * Tagged format, for easy grepping and expansion.

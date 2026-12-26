@@ -13,9 +13,10 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
     - `id:meid`: dummy all-zero modem MEID (`00000000000000`) normalized to `null` in `TelephonyManager.getMeid()`.
   - Remaining `5` divergences are non-ROM-Stealth boundaries (`3` hardware TEE unlocked Bootloader, `1` API-29 Bionic `statx`/`newfstatat` `nosym`, `1` installed detector package vs SELinux-blocked `pm`).
 - **Duck Detector (`com.eltavine.duckdetector`, `2026.12.25-ae243daae307`)**: `22` cards scanned, **`0` software Danger**, **`0` Warning** (note: when a hidden app process like `StealthProfiles` is actively alive in memory, ensure `sys_cfg_ctl sync-kernel` has synced its UID into `g_hidden_appids` for the `getpriority(PRIO_USER)` kernel hook), `8` Clear, `13` Info, and **`1` hardware TEE Danger** (`Bootloader`).
-- **Multi-Target Isolation Coverage (Grab `libsafexEx.so`, TikTok/Tokopedia `libmetasec_ov`/`libbdsword`, Shopee `AndroidDeviceProfile`, KuySpoof 27)**:
-  - All 11 `su` binary paths blocked in kernel `rom_stealth_is_blocked_name()`.
-  - Per-profile kernel `/proc/sys/kernel/random/boot_id` isolation (`drivers/char/random.c`), `WifiInfo` (`getBSSID`/`getMacAddress`), `Settings.Global`/`Secure` (`device_name`, `bluetooth_name`, `bluetooth_address`), `MediaDrm` `deviceUniqueId`, `AndroidKeyStore`, instant live SSAID, and expanded `/sdcard/` hidden UDID directory cleanup (`HIDDEN_PATS`).
+- **Multi-Target Isolation Coverage (`v24` through `v31`)**:
+  - All 11 `su` binary paths plus `/proc/stealth_uid_map` blocked in kernel `rom_stealth_is_blocked_name()`, and `stealth_uid_map`/`su` filtered in `fs/readdir.c` (`filldir`, `filldir64`).
+  - Kernel per-UID isolation verified live on `ea62716` (`v31`, `UID=10117` via `run-as`): `/proc/sys/kernel/random/boot_id`, `/sys/devices/soc0/serial_number` (decimal `%u`), `/sys/devices/soc0/machine`, `/sys/devices/soc0/soc_id`, `/proc/cpuinfo` (`Hardware`), `uname` / `/proc/version`, `/proc/meminfo`, `/proc/net/arp`, `/proc/stat` `btime`, `/sys/class/net/{wlan0,eth0}/address`, and `SIOCGIFHWADDR`.
+  - Framework/JNI isolation (`v28`/`v29`): `MediaDrm` (`deviceUniqueId` + `L1`), `WifiInfo` (`getSSID`/`getBSSID`/`getMacAddress`), `WifiManager.getScanResults`, `TelephonyManager.getAllCellInfo`, `KeyguardManager`, `Sensor.getVendor`, `Build.getRadioVersion`, `Debug.isDebuggerConnected`, `ContentResolver.query` (`com.google.android.gsf.gservices` `android_id`), `AndroidKeyStore`, instant live SSAID, and expanded `/sdcard/` hidden UDID cleanup (`HIDDEN_PATS`).
 
 ## Duck Detector 22-Card Matrix
 

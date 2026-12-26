@@ -1,0 +1,40 @@
+diff --git a/net/core/net-sysfs.c b/net/core/net-sysfs.c
+index c976fd13..e51883a5 100644
+--- a/net/core/net-sysfs.c
++++ b/net/core/net-sysfs.c
+@@ -12,6 +12,7 @@
+ #include <linux/capability.h>
+ #include <linux/kernel.h>
+ #include <linux/netdevice.h>
++#include <linux/rom_stealth.h>
+ #include <net/switchdev.h>
+ #include <linux/if_arp.h>
+ #include <linux/slab.h>
+@@ -148,8 +149,25 @@ static ssize_t address_show(struct device *dev, struct device_attribute *attr,
+ 	ssize_t ret = -EINVAL;
+ 
+ 	read_lock(&dev_base_lock);
+-	if (dev_isalive(ndev))
+-		ret = sysfs_format_mac(buf, ndev->dev_addr, ndev->addr_len);
++	if (dev_isalive(ndev)) {
++		u32 _suid = from_kuid(&init_user_ns, current_uid());
++		char _bid[48];
++		if (_suid >= 10000 && ndev->addr_len == 6 &&
++		    (!strcmp(ndev->name, "wlan0") || !strcmp(ndev->name, "eth0")) &&
++		    stealth_lookup_boot_id(_suid, _bid, sizeof(_bid)) && strlen(_bid) >= 12) {
++			unsigned char _fmac[6];
++			int _i;
++			for (_i = 0; _i < 6; _i++) {
++				unsigned int _v = 0;
++				sscanf(_bid + (_i * 2), "%2x", &_v);
++				_fmac[_i] = (unsigned char)_v;
++			}
++			_fmac[0] = (_fmac[0] & 0xFC) | 0x02;
++			ret = sysfs_format_mac(buf, _fmac, 6);
++		} else {
++			ret = sysfs_format_mac(buf, ndev->dev_addr, ndev->addr_len);
++		}
++	}
+ 	read_unlock(&dev_base_lock);
+ 	return ret;
+ }

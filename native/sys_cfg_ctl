@@ -342,11 +342,11 @@ write_preset() {
                     DEVICE="${FP_DEV:-$DB_DEV}"
                     BOARD="$DEVICE"
                     case "$DB_BRAND" in
-                        Google)  HARDWARE="$DEVICE"; PLATFORM="gs101"; CPU_HW="Google_Tensor" ;;
-                        Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450" ;;
-                        Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA" ;;
-                        HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990" ;;
-                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA" ;;
+                        Google)  HARDWARE="$DEVICE"; PLATFORM="gs101"; CPU_HW="Google_Tensor"; RAM_MB="8192" ;;
+                        Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450"; RAM_MB="8192" ;;
+                        Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA"; RAM_MB="6144" ;;
+                        HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990"; RAM_MB="8192" ;;
+                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA"; RAM_MB="8192" ;;
                     esac
                 fi
             else

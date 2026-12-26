@@ -28,8 +28,14 @@ Core support in `kernel/common/mm/rom_stealth_prop.c` already compiles condition
 | `TracerPid` zeroing | `fs/proc/array.c` | Auto (`task_state`) | Auto (`seq_put_decimal_ull`) | Auto (`seq_put_decimal_ull`) | Auto (`seq_put_decimal_ull`) | Only masks for `uid >= 10000` |
 | Per-UID uptime offset | `fs/proc/uptime.c` | Auto (`get_monotonic_boottime`) | Auto (`ktime_get_boottime_ts64`) | Auto (`ktime_get_boottime_ts64`) | Auto (`ktime_get_boottime_ts64`) | Adds configured per-UID offset to `uptime.tv_sec` |
 | `@jdwp-control` abstract socket | `net/unix/af_unix.c` | Auto (`unix_find_other`) | Auto (`unix_find_other`) | Auto (`unix_find_other`) | Check signature of `unix_find_other` (6.1+ splits `sunname` handling) | Returns `-ECONNREFUSED` for `uid >= 10000` |
-| `prctl(0x53544C50U)` bridge | `kernel/sys.c` | Auto | Auto | Auto | Auto | Restricted to `uid == 0` or `uid == 1000` (`system_server`) |
-| SoC identity & `cpuinfo` | `drivers/base/soc.c`, `arch/arm64/kernel/cpuinfo.c` | Auto (QCOM 4.4) | Check `soc_info_get` / `c_show` | Check `c_show` (mainline 5.x dropped `Hardware:` line on arm64 unless vendor restores it) | Vendor-specific | Optional if targeting non-QCOM or mainline arm64 without `Hardware:` line |
+| `prctl(0x53544C50U)` bridge & `newuname` | `kernel/sys.c` | Auto | Auto | Auto | Auto | `prctl` restricted to `uid == 0/1000`; `newuname` sanitizes `release`/`version` for `uid >= 10000`; `getpriority(PRIO_USER)` filters hidden appids |
+| SoC identity, QCOM serial & `cpuinfo` | `drivers/base/soc.c`, `drivers/soc/qcom/socinfo.c`, `arch/arm64/kernel/cpuinfo.c` | Auto (QCOM 4.4) | Check `soc_info_get` / `msm_get_serial_number` / `c_show` | Check `c_show` (mainline 5.x dropped `Hardware:` line on arm64 unless vendor restores it) | Vendor-specific | `msm_get_serial_number` formats hex `soc_serial` as unsigned decimal `%u` |
+| `/proc/version` sanitization | `fs/proc/version.c` | Auto (`version_proc_show`) | Auto | Auto | Auto | Strips custom build user/host/compiler banner for `uid >= 10000` |
+| `getdents`/`getdents64` filter | `fs/readdir.c` | Auto (`filldir`, `filldir64`) | Auto | Auto | Check `filldir64` signature (6.1+ returns `bool`) | Hides `stealth_uid_map` and `su` entries for `uid >= 10000` |
+| Per-UID `boot_id` | `drivers/char/random.c` | Auto (`proc_do_uuid`) | Auto | Auto | Auto (5.17+ check `sysctl_bootid` symbol) | Isolates `/proc/sys/kernel/random/boot_id` per-UID |
+| Per-UID `wlan0`/`eth0` MAC | `net/core/net-sysfs.c`, `net/core/dev_ioctl.c` | Auto (`address_show`, `SIOCGIFHWADDR`) | Auto | Auto | Auto | Keeps sysfs MAC and ioctl MAC identical per-UID |
+| Per-UID `btime` & `/proc/meminfo` RAM | `fs/proc/stat.c`, `fs/proc/meminfo.c` | Auto (`show_stat`, `meminfo_proc_show`) | Auto | Auto | Check `show_stat` format | Uses `u64` offset for `btime` and scales `MemTotal`/`MemFree`/`MemAvailable` from `ram_mb` |
+| `/proc/net/arp` privacy | `net/ipv4/arp.c` | Auto (`arp_seq_show`) | Auto | Auto | Auto | Hides gateway neighbor MAC entries for active stealth profiles |
 
 ### GKI Kernel Notes (`5.10+`)
 
@@ -43,6 +49,8 @@ On GKI kernels (`android12-5.10`, `android13-5.15`, `android14-6.1`), inline hoo
 | Init `property_service.cpp` | Verified (`workaround_snet_properties` serial-safe) | Auto / Skipped if stock init | Auto / Skipped if stock init | Auto / Skipped if stock init | Auto / Skipped if stock init |
 | ServiceManager | Verified (`service_manager.c`, C) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) |
 | `RomStealth.java` & `StealthProfileHook.java` | Verified | Compatible | Compatible (check `Build` reflection fields if hidden-API restrictions change) | Compatible | Compatible |
+| `WifiInfo`, `WifiManager`, `KeyguardManager`, `Sensor`, `Debug`, `ContentResolver` | Verified (`v28`/`v29`) | Auto | Auto | Check `ContentResolver.query` overload | Check `ContentResolver.query` overload |
+| `MediaDrm.java` + `android_media_MediaDrm.cpp` | Verified (`v28`, 32/64-bit `libmedia_jni.so`) | Auto (verify JNI method table) | Auto | Auto | Auto |
 | `ApplicationPackageManager.java` | Verified (`getPackageInfoAsUser`) | Auto | Auto | Port (`PackageInfoFlags` overload in A13+) | Port (`PackageInfoFlags` overload) |
 | `SettingsProvider.java` (live SSAID + Hide Dev) | Verified | Auto (same `getSsaidSettingLocked`) | Auto | Check `SettingsState` lock helper signature | Check `SettingsState` & `DeviceConfig` |
 | Package visibility filtering | Verified (`PackageManagerService.filterAppAccessLPr`) | Auto | Auto | `NEEDS_PORT`: moved to `ComputerEngine.shouldFilterApplicationInternal()` | `NEEDS_PORT`: `ComputerEngine.shouldFilterApplicationInternal()` |

@@ -331,6 +331,21 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         'static const JNINativeMethod gMethods[] = {\n    { "getPropertyString", "(Ljava/lang/String;)Ljava/lang/String;",\n      (void *)android_media_MediaDrm_getPropertyString },\n    { "getPropertyByteArray", "(Ljava/lang/String;)[B",\n      (void *)android_media_MediaDrm_getPropertyByteArray },\n};\n',
     )
     _write(
+        fwb / "core/java/android/os/Debug.java",
+        "public final class Debug {\n    public static boolean isDebuggerConnected() {\n        return VMDebug.isDebuggerConnected();\n    }\n}\n",
+    )
+    _write(
+        fwb / "core/java/android/content/ContentResolver.java",
+        "public abstract class ContentResolver {\n"
+        "    public final @Nullable Cursor query(@RequiresPermission.Read @NonNull Uri uri,\n"
+        "            @Nullable String[] projection, @Nullable String selection,\n"
+        "            @Nullable String[] selectionArgs, @Nullable String sortOrder,\n"
+        "            @Nullable CancellationSignal cancellationSignal) {\n"
+        "        Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);\n"
+        "        return null;\n"
+        "    }\n}\n",
+    )
+    _write(
         fwb / "packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java",
         "        final SettingsState ssaidSettings = mSettingsRegistry.getSettingsLocked(\n                SETTINGS_TYPE_SSAID, owningUserId);\n\n        if (instantSsaid != null) {\n",
     )

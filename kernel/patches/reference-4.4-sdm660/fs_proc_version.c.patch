@@ -1,0 +1,22 @@
+diff --git a/fs/proc/version.c b/fs/proc/version.c
+index d2154eb6..4b3c6482 100644
+--- a/fs/proc/version.c
++++ b/fs/proc/version.c
+@@ -4,9 +4,17 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/utsname.h>
++#include <linux/cred.h>
++#include <linux/uidgid.h>
+ 
+ static int version_proc_show(struct seq_file *m, void *v)
+ {
++	if (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */
++		seq_puts(m, "Linux version 4.4.192-perf-g8a1b2c3 (builder@mi-server) "
++			"(gcc version 4.9.x 20150123 (prerelease) (GCC) ) "
++			"#1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021\n");
++		return 0;
++	}
+ 	seq_printf(m, linux_proc_banner,
+ 		utsname()->sysname,
+ 		utsname()->release,

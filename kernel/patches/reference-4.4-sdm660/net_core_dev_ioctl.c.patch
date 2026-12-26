@@ -1,0 +1,43 @@
+diff --git a/net/core/dev_ioctl.c b/net/core/dev_ioctl.c
+index 151e047c..4c27e4bd 100644
+--- a/net/core/dev_ioctl.c
++++ b/net/core/dev_ioctl.c
+@@ -1,5 +1,6 @@
+ #include <linux/kmod.h>
+ #include <linux/netdevice.h>
++#include <linux/rom_stealth.h>
+ #include <linux/etherdevice.h>
+ #include <linux/rtnetlink.h>
+ #include <linux/net_tstamp.h>
+@@ -145,10 +146,27 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
+ 		if (!dev->addr_len)
+ 			memset(ifr->ifr_hwaddr.sa_data, 0,
+ 			       sizeof(ifr->ifr_hwaddr.sa_data));
+-		else
+-			memcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,
+-			       min(sizeof(ifr->ifr_hwaddr.sa_data),
+-				   (size_t)dev->addr_len));
++		else {
++			u32 _suid = from_kuid(&init_user_ns, current_uid());
++			char _bid[48];
++			if (_suid >= 10000 && dev->addr_len == 6 &&
++			    (!strcmp(dev->name, "wlan0") || !strcmp(dev->name, "eth0")) &&
++			    stealth_lookup_boot_id(_suid, _bid, sizeof(_bid)) && strlen(_bid) >= 12) {
++				unsigned char _fmac[6];
++				int _i;
++				for (_i = 0; _i < 6; _i++) {
++					unsigned int _v = 0;
++					sscanf(_bid + (_i * 2), "%2x", &_v);
++					_fmac[_i] = (unsigned char)_v;
++				}
++				_fmac[0] = (_fmac[0] & 0xFC) | 0x02;
++				memcpy(ifr->ifr_hwaddr.sa_data, _fmac, 6);
++			} else {
++				memcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,
++				       min(sizeof(ifr->ifr_hwaddr.sa_data),
++					   (size_t)dev->addr_len));
++			}
++		}
+ 		ifr->ifr_hwaddr.sa_family = dev->type;
+ 		return 0;
+ 
