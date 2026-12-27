@@ -1,0 +1,3 @@
+# Public domain declaration for rootless ROM Stealth daemon (sys_cfg_sync).
+# Keeps Treble plat_pub_policy / neverallow checks valid across AOSP 10-14+.
+type sys_cfg_sync, domain;

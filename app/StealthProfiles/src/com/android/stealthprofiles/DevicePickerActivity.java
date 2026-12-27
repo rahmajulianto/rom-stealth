@@ -46,6 +46,8 @@ public class DevicePickerActivity extends Activity {
         String marketing;
         String model;
         String device;
+        String androidVer;
+        boolean matchesHostOs;
         String searchBlob;
     }
 
@@ -258,12 +260,24 @@ public class DevicePickerActivity extends Activity {
                                     it.marketing = "Stock (" + Build.MODEL + ")";
                                     it.model = Build.MODEL;
                                     it.device = Build.DEVICE;
+                                    it.androidVer = Build.VERSION.RELEASE;
+                                    it.matchesHostOs = true;
                                 } else {
                                     it.marketing = p[1];
                                     it.model = p[2];
                                     it.device = p[3];
+                                    String fp = p.length >= 6 ? p[5] : "";
+                                    it.androidVer = "";
+                                    int c1 = fp.indexOf(':');
+                                    if (c1 >= 0) {
+                                        int sl = fp.indexOf('/', c1 + 1);
+                                        if (sl > c1 + 1) it.androidVer = fp.substring(c1 + 1, sl);
+                                    }
+                                    String hostMajor = Build.VERSION.RELEASE != null ? Build.VERSION.RELEASE.split("\\.")[0] : "10";
+                                    String itemMajor = it.androidVer != null ? it.androidVer.split("\\.")[0] : "";
+                                    it.matchesHostOs = hostMajor.equals(itemMajor);
                                 }
-                                it.searchBlob = (it.brand + " " + it.marketing + " " + it.model + " " + it.device).toLowerCase();
+                                it.searchBlob = (it.brand + " " + it.marketing + " " + it.model + " " + it.device + " android" + it.androidVer).toLowerCase();
                                 items.add(it);
                             }
                         } finally {
@@ -399,13 +413,20 @@ public class DevicePickerActivity extends Activity {
                 || ("db:" + it.lineNum).equals(mCurrentPreset);
 
             h.title.setText(it.marketing);
-            h.sub.setText(it.brand + " • " + it.model + " • " + it.device);
+            String verTag = (it.androidVer != null && !it.androidVer.isEmpty())
+                ? (" • Android " + it.androidVer + (it.matchesHostOs ? " (Match)" : " (Mismatch)"))
+                : "";
+            h.sub.setText(it.brand + " • " + it.model + " • " + it.device + verTag);
             if (isCurrent) {
                 h.badge.setText("CURRENT");
                 h.badge.setTextColor(ui.accentSoftText);
                 h.badge.setBackground(ui.roundedSurface(ui.accentSoftBg, 0, 14));
+            } else if (it.matchesHostOs) {
+                h.badge.setText("A" + (it.androidVer != null ? it.androidVer.split("\\.")[0] : ""));
+                h.badge.setTextColor(ui.accentSoftText);
+                h.badge.setBackground(ui.roundedSurface(ui.accentSoftBg, 0, 14));
             } else {
-                h.badge.setText(it.brand.toUpperCase());
+                h.badge.setText("A" + (it.androidVer != null && !it.androidVer.isEmpty() ? it.androidVer.split("\\.")[0] : "?"));
                 h.badge.setTextColor(ui.neutralPillText);
                 h.badge.setBackground(ui.roundedSurface(ui.neutralPillBg, 0, 14));
             }

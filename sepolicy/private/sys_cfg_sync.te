@@ -1,0 +1,75 @@
+# Rootless SELinux domain for ROM Stealth profile/kernel sync daemon (sys_cfg_sync).
+# Eliminates any dependency on KernelSU (u:r:ksu:s0) or Magisk domains.
+typeattribute sys_cfg_sync coredomain, mlstrustedsubject;
+type sys_cfg_sync_exec, exec_type, file_type, system_file_type;
+type stealth_data_file, file_type, data_file_type, core_data_file_type;
+type proc_stealth_uid_map, fs_type, proc_type;
+
+init_daemon_domain(sys_cfg_sync)
+
+# Root filesystem & process privileges required to swap app containers and preserve UIDs/SELinux contexts
+allow sys_cfg_sync self:capability { chown dac_override dac_read_search fowner fsetid setuid setgid };
+allow sys_cfg_sync self:process { fork sigchld setfscreate };
+
+# Shell, toolbox, and Android CLI utilities (settings, pm, am, appops, tar, chcon, restorecon)
+allow sys_cfg_sync shell_exec:file rx_file_perms;
+allow sys_cfg_sync toolbox_exec:file rx_file_perms;
+allow sys_cfg_sync system_file:file rx_file_perms;
+allow sys_cfg_sync sys_cfg_sync_exec:file rx_file_perms;
+
+# Dedicated profile store under /data/misc/stealth_profiles (rootless, never requires /data/adb)
+# Also needs dir write/add_name/remove_name/create/relabelfrom on /data/data & /data/user_de/0
+# (system_data_file) to atomically swap app containers and update /data/system/users/0/settings_ssaid.xml.
+allow sys_cfg_sync rootfs:dir r_dir_perms;
+allow sys_cfg_sync file_contexts_file:file r_file_perms;
+allow sys_cfg_sync system_data_file:dir { create_dir_perms relabelfrom };
+allow sys_cfg_sync system_data_file:file { create_file_perms relabelfrom };
+allow sys_cfg_sync system_data_file:lnk_file { create read getattr setattr unlink relabelfrom };
+allow sys_cfg_sync system_app_data_file:dir { getattr search };
+allow sys_cfg_sync apk_data_file:dir r_dir_perms;
+allow sys_cfg_sync stealth_data_file:dir { create_dir_perms relabelfrom relabelto };
+allow sys_cfg_sync stealth_data_file:file { create_file_perms relabelfrom relabelto };
+allow sys_cfg_sync stealth_data_file:lnk_file { create read getattr setattr unlink relabelfrom relabelto };
+
+# IPC queue inside StealthProfiles priv-app and atomic app container swaps
+allow sys_cfg_sync privapp_data_file:dir { create_dir_perms relabelfrom relabelto };
+allow sys_cfg_sync privapp_data_file:file { create_file_perms relabelfrom relabelto };
+allow sys_cfg_sync privapp_data_file:lnk_file { create read getattr setattr unlink relabelfrom relabelto };
+allow sys_cfg_sync app_data_file:dir { create_dir_perms relabelfrom relabelto };
+allow sys_cfg_sync app_data_file:file { create_file_perms relabelfrom relabelto };
+allow sys_cfg_sync app_data_file:lnk_file { create read getattr setattr unlink relabelfrom relabelto };
+allow sys_cfg_sync app_data_file:{ sock_file fifo_file } { getattr setattr unlink rename relabelfrom relabelto };
+
+# Per-UID Keystore and SSAID XML isolation
+allow sys_cfg_sync keystore_data_file:dir create_dir_perms;
+allow sys_cfg_sync keystore_data_file:file create_file_perms;
+
+# Kernel /proc/stealth_uid_map bridge and /proc/net/unix permission hardening
+allow sys_cfg_sync proc_stealth_uid_map:file rw_file_perms;
+allow sys_cfg_sync proc_net:file { r_file_perms setattr };
+
+# External storage backup/restore & hidden UDID isolation
+allow sys_cfg_sync media_rw_data_file:dir create_dir_perms;
+allow sys_cfg_sync media_rw_data_file:file create_file_perms;
+allow sys_cfg_sync storage_file:dir search;
+allow sys_cfg_sync storage_file:lnk_file read;
+allow sys_cfg_sync mnt_user_file:dir search;
+allow sys_cfg_sync mnt_user_file:lnk_file read;
+allow sys_cfg_sync fuse:dir create_dir_perms;
+allow sys_cfg_sync fuse:file create_file_perms;
+allow sys_cfg_sync sdcardfs:dir create_dir_perms;
+allow sys_cfg_sync sdcardfs:file create_file_perms;
+
+# Allow system_server to write /proc/stealth_uid_map directly (AMS kernel UID sync)
+allow system_server proc_stealth_uid_map:file rw_file_perms;
+
+# Binder IPC for settings/pm/am/appops CLI invocations
+binder_use(sys_cfg_sync)
+binder_call(sys_cfg_sync, system_server)
+binder_call(system_server, sys_cfg_sync)
+allow system_server sys_cfg_sync:fd use;
+allow system_server sys_cfg_sync:fifo_file { read write getattr };
+allow sys_cfg_sync activity_service:service_manager find;
+allow sys_cfg_sync package_service:service_manager find;
+allow sys_cfg_sync settings_service:service_manager find;
+allow sys_cfg_sync appops_service:service_manager find;

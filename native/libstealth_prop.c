@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#if defined(__aarch64__)
 #ifndef __NR_openat
 #define __NR_openat 56
 #endif
@@ -41,6 +42,29 @@
 #ifndef __NR_mincore
 #define __NR_mincore 232
 #endif
+#ifndef __NR_clock_gettime
+#define __NR_clock_gettime 113
+#endif
+#define STEALTH_NR_FSTATAT __NR_newfstatat
+#define STEALTH_LD_PRELOAD_STR "LD_PRELOAD=/system/lib64/libandroid_prop_compat.so"
+#elif defined(__arm__)
+#ifdef __NR_fstatat64
+#define STEALTH_NR_FSTATAT __NR_fstatat64
+#else
+#define STEALTH_NR_FSTATAT 327
+#endif
+#ifndef __NR_clock_gettime
+#define __NR_clock_gettime 263
+#endif
+#define STEALTH_LD_PRELOAD_STR "LD_PRELOAD=/system/lib/libandroid_prop_compat.so"
+#else
+#ifdef __NR_newfstatat
+#define STEALTH_NR_FSTATAT __NR_newfstatat
+#else
+#define STEALTH_NR_FSTATAT __NR_fstatat64
+#endif
+#define STEALTH_LD_PRELOAD_STR "LD_PRELOAD=/system/lib64/libandroid_prop_compat.so"
+#endif
 static long stealth_raw_syscall6(long nr, long a0, long a1, long a2, long a3, long a4, long a5);
 static long stealth_ret_errno(long ret);
 
@@ -62,7 +86,9 @@ static char g_target_brand[32] = {0};
 static char g_spoof_otacerts_path[280] = {0};
 static bool g_hooked = false;
 static bool g_is_stock = false;
+static bool g_isolate_storage = true;
 static long long g_build_utc = 0;
+static long long g_uptime_off_sec = 0;
 static bool g_mediadrm_hooked = false;
 static bool g_has_media_drm_id = false;
 static uint8_t g_media_drm_id[32];
@@ -319,6 +345,8 @@ static bool load_conf_file(const char *path) {
     char line[256];
     g_ov_count = 0;
     g_is_stock = false;
+    g_isolate_storage = true;
+    g_uptime_off_sec = 0;
     g_has_media_drm_id = false;
     bool deep_native = true;
     bool has_platform = false;
@@ -340,6 +368,11 @@ static bool load_conf_file(const char *path) {
             if (strcmp(v, "stock") == 0) g_is_stock = true;
         } else if (strcmp(k, "DEEP_NATIVE") == 0) {
             if (strcmp(v, "0") == 0) deep_native = false;
+        } else if (strcmp(k, "STORAGE_ISOLATION") == 0) {
+            g_isolate_storage = (strcmp(v, "0") != 0);
+        } else if (strcmp(k, "UPTIME_OFF") == 0) {
+            long long uo = atoll(v);
+            if (uo > 0 && uo < 315360000LL) g_uptime_off_sec = uo;
         } else if (strcmp(k, "MODEL") == 0) {
             add_ov("ro.product.model", v);
             add_ov("ro.product.system.model", v);
@@ -718,7 +751,7 @@ static int hook_execve(const char *pathname, char *const argv[], char *const env
         }
     }
     if (g_conf_path[0]) {
-        new_env[idx++] = "LD_PRELOAD=/system/lib64/libandroid_prop_compat.so";
+        new_env[idx++] = STEALTH_LD_PRELOAD_STR;
         snprintf(cfg_buf, sizeof(cfg_buf), "ANDROID_PROP_COMPAT_CFG=%s", g_conf_path);
         new_env[idx++] = cfg_buf;
     }
@@ -743,6 +776,7 @@ static char *hook_getenv(const char *name) {
     return NULL;
 }
 
+#if defined(__aarch64__)
 static bool decode_wrapper_stub(uintptr_t fn_addr, int max_insns, void **out_this, uintptr_t *out_target) {
     uint32_t *ins = (uint32_t *)fn_addr;
     uintptr_t reg_base = 0;
@@ -809,6 +843,16 @@ static bool patch_arm64_abs_jmp(uintptr_t fn_addr, uintptr_t dst_addr) {
     mprotect((void *)page, span, PROT_READ | PROT_EXEC);
     return true;
 }
+#else
+static bool decode_wrapper_stub(uintptr_t fn_addr, int max_insns, void **out_this, uintptr_t *out_target) {
+    (void)fn_addr; (void)max_insns; (void)out_this; (void)out_target;
+    return false;
+}
+static bool patch_arm64_abs_jmp(uintptr_t fn_addr, uintptr_t dst_addr) {
+    (void)fn_addr; (void)dst_addr;
+    return false;
+}
+#endif
 
 static jbyteArray hook_mediadrm_get_bytes(JNIEnv *env, jobject thiz, jstring jname) {
     if (g_has_media_drm_id && jname != NULL) {
@@ -919,6 +963,7 @@ static void hook_mediadrm(JNIEnv *env) {
 // --- Safe user-space libc + syscall() hooks (no Seccomp RET_TRAP, so execve/popen children never crash) ---
 static char g_spoof_buildprop_path[280] = {0};
 
+#if defined(__aarch64__)
 __attribute__((naked, noinline))
 static long stealth_raw_syscall6(long nr, long a0, long a1, long a2, long a3, long a4, long a5) {
     __asm__ volatile(
@@ -933,6 +978,12 @@ static long stealth_raw_syscall6(long nr, long a0, long a1, long a2, long a3, lo
         "ret\n"
     );
 }
+#else
+static long stealth_raw_syscall6(long nr, long a0, long a1, long a2, long a3, long a4, long a5) {
+    long r = syscall(nr, a0, a1, a2, a3, a4, a5);
+    return (r == -1) ? -errno : r;
+}
+#endif
 
 static bool str_contains_ci(const char *hay, const char *needle) {
     if (!hay || !needle || !needle[0]) return false;
@@ -951,10 +1002,54 @@ static bool str_contains_ci(const char *hay, const char *needle) {
     return false;
 }
 
+static const char *strip_sdcard_prefix(const char *p) {
+    static const char * const prefixes[] = {
+        "/sdcard",
+        "/mnt/sdcard",
+        "/storage/emulated/0",
+        "/storage/self/primary",
+        "/mnt/user/0/primary",
+        "/data/media/0",
+    };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        size_t plen = strlen(prefixes[i]);
+        if (strncmp(p, prefixes[i], plen) == 0) {
+            const char *rest = p + plen;
+            if (*rest == '\0') return "";
+            if (*rest == '/') {
+                while (*rest == '/') rest++;
+                return rest;
+            }
+        }
+    }
+    return NULL;
+}
+
+static bool has_dotdot_rel(const char *rel) {
+    const char *p = rel;
+    while (*p) {
+        if (p[0] == '.' && p[1] == '.' && (p[2] == '\0' || p[2] == '/')) return true;
+        while (*p && *p != '/') p++;
+        while (*p == '/') p++;
+    }
+    return false;
+}
+
+static bool is_allowed_isolated_sdcard_rel(const char *rel) {
+    if (!rel || has_dotdot_rel(rel)) return false;
+    if (strcmp(rel, "Android") == 0) return true;
+    if (strncmp(rel, "Android/data", 12) == 0 && (rel[12] == '\0' || rel[12] == '/')) return true;
+    if (strncmp(rel, "Android/obb", 11) == 0 && (rel[11] == '\0' || rel[11] == '/')) return true;
+    if (strncmp(rel, "Android/media", 13) == 0 && (rel[13] == '\0' || rel[13] == '/')) return true;
+    return false;
+}
+
 static bool is_blocked_stealth_path(const char *p) {
     if (!p || !p[0]) return false;
     if (strncmp(p, "/system/addon.d", 15) == 0 ||
         strncmp(p, "/data/adb", 9) == 0 ||
+        strncmp(p, "/data/misc/stealth_profiles", 27) == 0 ||
+        strcmp(p, "/proc/stealth_uid_map") == 0 ||
         strncmp(p, "/sbin/su", 8) == 0 ||
         strncmp(p, "/system/bin/su", 14) == 0 ||
         strncmp(p, "/system/xbin/su", 15) == 0 ||
@@ -969,6 +1064,16 @@ static bool is_blocked_stealth_path(const char *p) {
         strncmp(p, "/system/app/Superuser.apk", 25) == 0 ||
         strncmp(p, "/system/app/SuperSU", 19) == 0) {
         return true;
+    }
+    const char *sd_rel = strip_sdcard_prefix(p);
+    if (sd_rel && sd_rel[0]) {
+        if ((strncmp(sd_rel, "StealthBackups", 14) == 0 && (sd_rel[14] == '\0' || sd_rel[14] == '/')) ||
+            (strncmp(sd_rel, "KuySpoof", 8) == 0 && (sd_rel[8] == '\0' || sd_rel[8] == '/'))) {
+            return true;
+        }
+        if (g_isolate_storage && !is_allowed_isolated_sdcard_rel(sd_rel)) {
+            return true;
+        }
     }
     if (strncmp(p, "/data/", 6) == 0 || strncmp(p, "/sbin/", 6) == 0 ||
         strncmp(p, "/system/", 8) == 0 || strncmp(p, "/vendor/", 8) == 0 ||
@@ -1028,10 +1133,14 @@ static void write_spoof_buildprop_file(const char *conf_path) {
 
 static bool is_readable_user_ptr(const char *p) {
     uintptr_t addr = (uintptr_t)p;
+#if UINTPTR_MAX > 0xFFFFFFFFULL
     if (addr < 0x10000ULL || ((uint64_t)addr >> 48) != 0) return false;
+#else
+    if (addr < 0x10000U) return false;
+#endif
     unsigned char vec[2] = {0, 0};
-    uintptr_t pg = addr & ~0xFFFULL;
-    size_t len = ((addr & 0xFFFULL) > 3840ULL) ? 8192ULL : 4096ULL;
+    uintptr_t pg = addr & ~((uintptr_t)0xFFFU);
+    size_t len = ((addr & (uintptr_t)0xFFFU) > 3840U) ? 8192U : 4096U;
     return stealth_raw_syscall6(__NR_mincore, (long)pg, (long)len, (long)vec, 0, 0, 0) == 0;
 }
 
@@ -1042,7 +1151,11 @@ static long stealth_dispatch_syscall(long nr, long a0, long a1, long a2, long a3
             struct utsname *u = (struct utsname *)a0;
             snprintf(u->sysname, sizeof(u->sysname), "Linux");
             snprintf(u->nodename, sizeof(u->nodename), "localhost");
+#if defined(__aarch64__)
             snprintf(u->machine, sizeof(u->machine), "aarch64");
+#elif defined(__arm__)
+            snprintf(u->machine, sizeof(u->machine), "armv8l");
+#endif
             if (g_build_utc > 86400) {
                 time_t kt = (time_t)(g_build_utc - 86400);
                 struct tm ktm;
@@ -1056,7 +1169,7 @@ static long stealth_dispatch_syscall(long nr, long a0, long a1, long a2, long a3
         return ret;
     }
 
-    if (nr == __NR_openat || nr == __NR_faccessat || nr == __NR_newfstatat || nr == __NR_readlinkat) {
+    if (nr == __NR_openat || nr == __NR_faccessat || nr == STEALTH_NR_FSTATAT || nr == __NR_readlinkat) {
         const char *path = (const char *)a1;
         if (is_readable_user_ptr(path)) {
             if (is_blocked_stealth_path(path)) {
@@ -1092,6 +1205,20 @@ static int hook_uname(struct utsname *buf) {
     return (int)stealth_ret_errno(stealth_dispatch_syscall(__NR_uname, (long)buf, 0, 0, 0, 0, 0));
 }
 
+static int hook_clock_gettime(clockid_t clk_id, struct timespec *tp) {
+    long ret = stealth_raw_syscall6(__NR_clock_gettime, (long)clk_id, (long)tp, 0, 0, 0, 0);
+    if (ret == 0 && tp != NULL && g_uptime_off_sec > 0) {
+        if (clk_id == CLOCK_BOOTTIME
+#ifdef CLOCK_BOOTTIME_ALARM
+            || clk_id == CLOCK_BOOTTIME_ALARM
+#endif
+        ) {
+            tp->tv_sec += (time_t)g_uptime_off_sec;
+        }
+    }
+    return (int)stealth_ret_errno(ret);
+}
+
 __attribute__((unused)) static int hook_access(const char *p, int mode) {
     return (int)stealth_ret_errno(stealth_dispatch_syscall(__NR_faccessat, AT_FDCWD, (long)p, mode, 0, 0, 0));
 }
@@ -1101,15 +1228,15 @@ __attribute__((unused)) static int hook_faccessat(int dfd, const char *p, int mo
 }
 
 __attribute__((unused)) static int hook_stat(const char *p, struct stat *st) {
-    return (int)stealth_ret_errno(stealth_dispatch_syscall(__NR_newfstatat, AT_FDCWD, (long)p, (long)st, 0, 0, 0));
+    return (int)stealth_ret_errno(stealth_dispatch_syscall(STEALTH_NR_FSTATAT, AT_FDCWD, (long)p, (long)st, 0, 0, 0));
 }
 
 __attribute__((unused)) static int hook_lstat(const char *p, struct stat *st) {
-    return (int)stealth_ret_errno(stealth_dispatch_syscall(__NR_newfstatat, AT_FDCWD, (long)p, (long)st, AT_SYMLINK_NOFOLLOW, 0, 0));
+    return (int)stealth_ret_errno(stealth_dispatch_syscall(STEALTH_NR_FSTATAT, AT_FDCWD, (long)p, (long)st, AT_SYMLINK_NOFOLLOW, 0, 0));
 }
 
 __attribute__((unused)) static int hook_fstatat(int dfd, const char *p, struct stat *st, int flags) {
-    return (int)stealth_ret_errno(stealth_dispatch_syscall(__NR_newfstatat, dfd, (long)p, (long)st, flags, 0, 0));
+    return (int)stealth_ret_errno(stealth_dispatch_syscall(STEALTH_NR_FSTATAT, dfd, (long)p, (long)st, flags, 0, 0));
 }
 
 __attribute__((unused)) static ssize_t hook_readlinkat(int dfd, const char *p, char *buf, size_t sz) {
@@ -1176,6 +1303,7 @@ int stealth_prop_init(const char *conf_path) {
         void *sym_execve = dlsym(RTLD_DEFAULT, "execve");
         void *sym_getenv = dlsym(RTLD_DEFAULT, "getenv");
         void *sym_uname = dlsym(RTLD_DEFAULT, "uname");
+        void *sym_clk = dlsym(RTLD_DEFAULT, "clock_gettime");
         void *sym_open_2 = dlsym(RTLD_DEFAULT, "__open_2");
         void *sym_fopen = dlsym(RTLD_DEFAULT, "fopen");
         void *this1 = NULL, *this_find = NULL, *this2 = NULL, *this3 = NULL;
@@ -1205,6 +1333,7 @@ int stealth_prop_init(const char *conf_path) {
         }
         if (sym_getenv) patch_arm64_abs_jmp((uintptr_t)sym_getenv, (uintptr_t)hook_getenv);
         if (sym_uname) patch_arm64_abs_jmp((uintptr_t)sym_uname, (uintptr_t)hook_uname);
+        if (sym_clk) patch_arm64_abs_jmp((uintptr_t)sym_clk, (uintptr_t)hook_clock_gettime);
         if (sym_open_2) patch_arm64_abs_jmp((uintptr_t)sym_open_2, (uintptr_t)hook___open_2);
         if (sym_fopen) patch_arm64_abs_jmp((uintptr_t)sym_fopen, (uintptr_t)hook_fopen);
         g_hooked = true;

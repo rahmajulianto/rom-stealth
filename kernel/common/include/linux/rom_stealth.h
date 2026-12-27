@@ -3,21 +3,40 @@
 
 #include <linux/types.h>
 #include <linux/fs.h>
+#include <linux/cred.h>
+#include <linux/uidgid.h>
+#include <linux/statfs.h>
 
 long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg);
+long rom_stealth_get_sprop_prctl(unsigned long ubuf, unsigned long ulen);
+long rom_stealth_get_uptime_off_prctl(unsigned long uout);
 bool rom_stealth_is_hide_dev_current(void);
 bool rom_stealth_is_hide_applist_current(void);
+bool rom_stealth_is_strict_applist_current(void);
+bool rom_stealth_is_iso_storage_current(void);
 bool rom_stealth_is_hidden_pkg_appid(u32 appid);
 bool rom_stealth_is_hidden_app_inode(struct inode *inode);
 bool rom_stealth_is_hidden_dirent(struct file *dir_file, const char *name, int namlen);
 bool rom_stealth_is_hidden_map_file(struct file *file);
 bool rom_stealth_is_blocked_name(const char __user *filename);
+bool rom_stealth_is_blocked_kpath(const char *path);
+int rom_stealth_check_open_path(const char __user *filename, int flags);
+void rom_stealth_adjust_statfs(const char __user *pathname, struct kstatfs *st);
 struct file *rom_stealth_maybe_wrap_prop_file(struct file *orig);
 
+bool stealth_is_enrolled_uid(u32 uid);
 bool stealth_lookup_hw(u32 uid, char *out, size_t len);
 bool stealth_lookup_soc_serial(u32 uid, char *out, size_t len);
 bool stealth_lookup_boot_id(u32 uid, char *out, size_t len);
+bool stealth_lookup_net_mac(u32 uid, const char *dev_name, unsigned char out_mac[6]);
 bool stealth_lookup_uptime_off(u32 uid, u64 *out);
 bool stealth_lookup_ram_mb(u32 uid, u32 *out);
+bool stealth_lookup_storage_gb(u32 uid, u32 *out);
+bool stealth_lookup_sprop_path(u32 uid, char *out, size_t len);
+
+void rom_stealth_sanitize_uts_release(const char *orig, char *out, size_t len);
+void rom_stealth_sanitize_uts_version(const char *orig, char *out, size_t len);
+void rom_stealth_format_proc_version(const char *sysname, const char *release,
+				     const char *version, char *out, size_t len);
 
 #endif

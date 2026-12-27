@@ -2,7 +2,6 @@ package android.app;
 
 import android.accounts.Account;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageParser;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.os.Build;
@@ -27,7 +26,19 @@ public final class StealthProfileHook {
     private static volatile boolean sEnrolled = false;
     private static volatile boolean sStock = true;
     private static volatile boolean sHideApplist = false;
+    private static volatile boolean sStrictApplist = true;
+    private static volatile boolean sHideMock = true;
+    private static volatile boolean sIsolateGoogleAccounts = true;
+    private static volatile boolean sIsolateCustomTabs = false;
+    private static volatile boolean sIsolateStorage = true;
+    private static volatile long sUptimeOffSec = 0L;
+    private static volatile long sInstallTimeMs = 0L;
+    private static volatile long sUpdateTimeMs = 0L;
     private static volatile String sSsaid = null;
+    private static volatile String sProfileSeed = null;
+    private static volatile String sGaid = null;
+    private static volatile String sAppSetId = null;
+    private static volatile String sGsfId = null;
     private static volatile String sSerial = null;
     private static volatile String sActivePkg = null;
     private static volatile String sTargetBrandLow = "";
@@ -40,16 +51,35 @@ public final class StealthProfileHook {
     private static volatile String sWifiMac = null;
     private static volatile String sWifiBssid = null;
     private static volatile String sWifiSsid = null;
+    private static volatile String sBtMac = null;
+    private static volatile String sBtName = null;
     private static volatile String sSpoofedModel = null;
     private static volatile String sSpoofedMfg = null;
     private static volatile String sRadioVersion = null;
     private static volatile String sInstallerPkg = null;
     private static volatile byte[] sWidevineId = null;
     private static final Map<String, String> sProps = new HashMap<>();
+    private static final java.util.WeakHashMap<android.os.IBinder, Integer> sBinderTypeCache =
+            new java.util.WeakHashMap<>();
+
+    private static final int BINDER_TYPE_IGNORE = 0;
+    private static final int BINDER_TYPE_ADID = 1;
+    private static final int BINDER_TYPE_REFERRER = 2;
+    private static final int SAFE_PARCEL_OBJECT_MAGIC = 0x4F45;
 
     private static native int nativeApplyConfig(String confPath);
 
     private StealthProfileHook() {}
+
+    private static boolean isUserAppProcess() {
+        return (Process.myUid() % 100000) >= Process.FIRST_APPLICATION_UID;
+    }
+
+    private static boolean isProtectedGoogleSystemPkg(String pkg) {
+        return "com.google.android.gms".equals(pkg)
+                || "com.android.vending".equals(pkg)
+                || "com.google.android.gsf".equals(pkg);
+    }
 
     public static boolean isEnrolled() {
         return sEnrolled;
@@ -80,20 +110,60 @@ public final class StealthProfileHook {
         return (sEnrolled && !sStock) ? sSubscriberId : null;
     }
 
+    public static String getSpoofedLine1Number() {
+        return (sEnrolled && isUserAppProcess()) ? "" : null;
+    }
+
+    public static long getUptimeOffsetMs() {
+        return (sEnrolled && sUptimeOffSec > 0L && isUserAppProcess()) ? (sUptimeOffSec * 1000L) : 0L;
+    }
+
+    public static long getUptimeOffsetNanos() {
+        return (sEnrolled && sUptimeOffSec > 0L && isUserAppProcess()) ? (sUptimeOffSec * 1_000_000_000L) : 0L;
+    }
+
+    public static String getSpoofedBtAddress() {
+        return (sEnrolled && !TextUtils.isEmpty(sBtMac) && isUserAppProcess()) ? sBtMac : null;
+    }
+
+    public static String getSpoofedBtName() {
+        return (sEnrolled && !TextUtils.isEmpty(sBtName) && isUserAppProcess()) ? sBtName : null;
+    }
+
+    public static boolean shouldIsolateBluetooth() {
+        return sEnrolled && isUserAppProcess();
+    }
+
     public static String getSpoofedWifiMac() {
-        return (sEnrolled && !sStock) ? sWifiMac : null;
+        return (sEnrolled && !TextUtils.isEmpty(sWifiMac)) ? sWifiMac : null;
     }
 
     public static String getSpoofedWifiBssid() {
-        return (sEnrolled && !sStock) ? sWifiBssid : null;
+        return (sEnrolled && !TextUtils.isEmpty(sWifiBssid)) ? sWifiBssid : null;
     }
 
     public static String getSpoofedWifiSsid() {
-        return (sEnrolled && !sStock) ? sWifiSsid : null;
+        return (sEnrolled && !TextUtils.isEmpty(sWifiSsid)) ? sWifiSsid : null;
     }
 
     public static byte[] getSpoofedWidevineId() {
-        return (sEnrolled && !sStock && sWidevineId != null) ? sWidevineId.clone() : null;
+        return (sEnrolled && sWidevineId != null) ? sWidevineId.clone() : null;
+    }
+
+    public static String getActiveGaid() {
+        return sEnrolled ? sGaid : null;
+    }
+
+    public static String getActiveAppSetId() {
+        return sEnrolled ? sAppSetId : null;
+    }
+
+    public static String getActiveGsfId() {
+        return sEnrolled ? sGsfId : null;
+    }
+
+    public static boolean shouldIsolateCustomTabs() {
+        return sEnrolled && sIsolateCustomTabs && isUserAppProcess();
     }
 
     public static String getSpoofedDrmPropertyString(String propertyName, String orig) {
@@ -135,8 +205,37 @@ public final class StealthProfileHook {
         return sEnrolled;
     }
 
+    public static boolean shouldHideMockLocation() {
+        return sEnrolled && sHideMock && isUserAppProcess();
+    }
+
+    public static android.os.Bundle sanitizeLocationExtras(android.os.Bundle extras) {
+        if (!shouldHideMockLocation() || extras == null || extras.isEmpty()) {
+            return extras;
+        }
+        if (!extras.containsKey("mockLocation") && !extras.containsKey("isMock")
+                && !extras.containsKey("isFromMockProvider") && !extras.containsKey("mock")) {
+            return extras;
+        }
+        android.os.Bundle clean = new android.os.Bundle(extras);
+        clean.remove("mockLocation");
+        clean.remove("isMock");
+        clean.remove("isFromMockProvider");
+        clean.remove("mock");
+        return clean;
+    }
+
+    public static android.database.Cursor maybeSpoofGsfCursor(android.net.Uri uri, android.os.Bundle queryArgs) {
+        if (!sEnrolled || uri == null || queryArgs == null) {
+            return null;
+        }
+        String[] selArgs = queryArgs.getStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS);
+        return maybeSpoofGsfCursor(uri, selArgs);
+    }
+
     public static android.database.Cursor maybeSpoofGsfCursor(android.net.Uri uri, String[] selectionArgs) {
-        if (!sEnrolled || sStock || uri == null || selectionArgs == null || selectionArgs.length == 0) {
+        if (!sEnrolled || uri == null || selectionArgs == null || selectionArgs.length == 0
+                || !isUserAppProcess()) {
             return null;
         }
         if (!"com.google.android.gsf.gservices".equals(uri.getAuthority())) {
@@ -144,32 +243,222 @@ public final class StealthProfileHook {
         }
         for (String arg : selectionArgs) {
             if ("android_id".equals(arg)) {
-                String seed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (sSerial != null ? sSerial : "0");
-                long h1 = 0xcbf29ce484222325L;
-                for (int i = 0; i < seed.length(); i++) {
-                    h1 ^= (seed.charAt(i) & 0xffL);
-                    h1 *= 0x100000001b3L;
-                }
-                long gsfVal = (h1 & 0x3fffffffffffffffL) | 0x3000000000000000L;
+                String gsfStr = !TextUtils.isEmpty(sGsfId) ? sGsfId : buildDeterministicGsfId(sSsaid);
                 android.database.MatrixCursor mc = new android.database.MatrixCursor(new String[] { "key", "value" });
-                mc.addRow(new Object[] { "android_id", Long.toString(gsfVal) });
+                mc.addRow(new Object[] { "android_id", gsfStr });
                 return mc;
             }
         }
         return null;
     }
 
+    private static int spBeginObject(android.os.Parcel p) {
+        p.writeInt(0xFFFF0000 | SAFE_PARCEL_OBJECT_MAGIC);
+        p.writeInt(0xFFFF);
+        return p.dataPosition();
+    }
+
+    private static void spEndObject(android.os.Parcel p, int start) {
+        int end = p.dataPosition();
+        p.setDataPosition(start - 4);
+        p.writeInt(end - start);
+        p.setDataPosition(end);
+    }
+
+    private static void spWriteInt(android.os.Parcel p, int fieldId, int val) {
+        p.writeInt((4 << 16) | (fieldId & 0xFFFF));
+        p.writeInt(val);
+    }
+
+    private static void spWriteString(android.os.Parcel p, int fieldId, String val) {
+        if (val == null) return;
+        p.writeInt(0xFFFF0000 | (fieldId & 0xFFFF));
+        p.writeInt(0xFFFF);
+        int start = p.dataPosition();
+        p.writeString(val);
+        spEndObject(p, start);
+    }
+
+    /**
+     * Intercepts outgoing GMS/Play BinderProxy transactions for enrolled profiles:
+     * - IAdvertisingIdService (getAdvertisingId / isAdTrackingLimited / getAdvertisingIdForApp)
+     * - IGetInstallReferrerService (neutral organic Play Store referrer without cross-profile click IDs)
+     */
+    public static boolean maybeHandleBinderProxyTransact(
+            android.os.IBinder proxy, int code, android.os.Parcel data,
+            android.os.Parcel reply, int flags) {
+        if (!sEnrolled || proxy == null || reply == null
+                || (flags & android.os.IBinder.FLAG_ONEWAY) != 0
+                || !isUserAppProcess()) {
+            return false;
+        }
+        if (code != 1 && code != 2 && code != 11) {
+            return false;
+        }
+        Integer cached;
+        synchronized (sBinderTypeCache) {
+            cached = sBinderTypeCache.get(proxy);
+        }
+        int kind;
+        if (cached != null) {
+            kind = cached.intValue();
+        } else {
+            kind = BINDER_TYPE_IGNORE;
+            try {
+                String desc = proxy.getInterfaceDescriptor();
+                if ("com.google.android.gms.ads.identifier.internal.IAdvertisingIdService".equals(desc)) {
+                    kind = BINDER_TYPE_ADID;
+                } else if ("com.google.android.finsky.externalreferrer.IGetInstallReferrerService".equals(desc)) {
+                    kind = BINDER_TYPE_REFERRER;
+                }
+            } catch (Throwable ignored) {}
+            synchronized (sBinderTypeCache) {
+                sBinderTypeCache.put(proxy, Integer.valueOf(kind));
+            }
+        }
+        if (kind == BINDER_TYPE_ADID) {
+            if ((code == 1 || code == 11) && !TextUtils.isEmpty(sGaid)) {
+                reply.setDataSize(0);
+                reply.setDataPosition(0);
+                reply.writeNoException();
+                reply.writeString(sGaid);
+                reply.setDataPosition(0);
+                return true;
+            }
+            if (code == 2) {
+                reply.setDataSize(0);
+                reply.setDataPosition(0);
+                reply.writeNoException();
+                reply.writeInt(0);
+                reply.setDataPosition(0);
+                return true;
+            }
+        } else if (kind == BINDER_TYPE_REFERRER && code == 1) {
+            android.os.Bundle cleanRef = new android.os.Bundle();
+            cleanRef.putString("install_referrer", "utm_source=google-play&utm_medium=organic");
+            cleanRef.putLong("referrer_click_timestamp_seconds", 0L);
+            cleanRef.putLong("install_begin_timestamp_seconds", 0L);
+            cleanRef.putBoolean("google_play_instant", false);
+            reply.setDataSize(0);
+            reply.setDataPosition(0);
+            reply.writeNoException();
+            reply.writeInt(1);
+            cleanRef.writeToParcel(reply, android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
+            reply.setDataPosition(0);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Intercepts incoming GMS callback Binder transactions for enrolled profiles:
+     * - IAppSetIdCallback.onAppSetInfo(Status, AppSetInfoParcel) -> per-profile isolated App Set ID.
+     */
+    public static android.os.Parcel maybeBuildIncomingBinderData(
+            android.os.Binder localBinder, int code, android.os.Parcel origData) {
+        if (!sEnrolled || localBinder == null || code != 1 || TextUtils.isEmpty(sAppSetId)
+                || !isUserAppProcess()) {
+            return null;
+        }
+        String desc = localBinder.getInterfaceDescriptor();
+        if (!"com.google.android.gms.appset.internal.IAppSetIdCallback".equals(desc)) {
+            return null;
+        }
+        int scope = 1; // AppSetIdInfo.SCOPE_APP
+        android.os.Parcel p = android.os.Parcel.obtain();
+        try {
+            p.writeInterfaceToken("com.google.android.gms.appset.internal.IAppSetIdCallback");
+            // Arg 1: Status.RESULT_SUCCESS (SafeParcelable: versionCode=1 @1000, statusCode=0 @1)
+            p.writeInt(1);
+            int stStart = spBeginObject(p);
+            spWriteInt(p, 1, 0);
+            spWriteInt(p, 1000, 1);
+            spEndObject(p, stStart);
+            // Arg 2: AppSetInfoParcel (SafeParcelable: id @1, scope @2)
+            p.writeInt(1);
+            int infoStart = spBeginObject(p);
+            spWriteString(p, 1, sAppSetId);
+            spWriteInt(p, 2, scope);
+            spEndObject(p, infoStart);
+            p.setDataPosition(0);
+            return p;
+        } catch (Throwable ignored) {
+            p.recycle();
+            return null;
+        }
+    }
+
+    private static String stripSdcardPrefix(String path) {
+        final String[] prefixes = new String[] {
+            "/sdcard",
+            "/mnt/sdcard",
+            "/storage/emulated/0",
+            "/storage/self/primary",
+            "/mnt/user/0/primary",
+            "/data/media/0",
+        };
+        for (String pfx : prefixes) {
+            if (path.equals(pfx)) {
+                return "";
+            }
+            if (path.startsWith(pfx + "/")) {
+                int i = pfx.length();
+                while (i < path.length() && path.charAt(i) == '/') i++;
+                return path.substring(i);
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasDotDotComponent(String rel) {
+        int i = 0;
+        int n = rel.length();
+        while (i < n) {
+            int sl = rel.indexOf('/', i);
+            int end = (sl < 0) ? n : sl;
+            if (end - i == 2 && rel.charAt(i) == '.' && rel.charAt(i + 1) == '.') {
+                return true;
+            }
+            if (sl < 0) break;
+            i = sl + 1;
+            while (i < n && rel.charAt(i) == '/') i++;
+        }
+        return false;
+    }
+
+    private static boolean isAllowedIsolatedSdcardRel(String rel) {
+        if (rel == null || hasDotDotComponent(rel)) {
+            return false;
+        }
+        if ("Android".equals(rel)) return true;
+        if (rel.equals("Android/data") || rel.startsWith("Android/data/")) return true;
+        if (rel.equals("Android/obb") || rel.startsWith("Android/obb/")) return true;
+        if (rel.equals("Android/media") || rel.startsWith("Android/media/")) return true;
+        return false;
+    }
+
     public static String resolveStealthPath(String path) {
-        if (!sEnrolled || path == null || path.isEmpty() ||
-                Process.myUid() < Process.FIRST_APPLICATION_UID) {
+        if (!sEnrolled || path == null || path.isEmpty() || !isUserAppProcess()) {
             return null;
         }
         if (path.equals("/system/addon.d") || path.startsWith("/system/addon.d/") ||
                 path.startsWith("/data/adb") ||
+                path.startsWith("/data/misc/stealth_profiles") ||
+                path.equals("/proc/stealth_uid_map") ||
                 path.equals("/sbin/su") || path.equals("/system/bin/su") ||
                 path.equals("/system/xbin/su") || path.equals("/vendor/bin/su") ||
                 path.equals("/odm/bin/su") || path.equals("/su/bin/su")) {
             return BLOCK_PATH;
+        }
+        String sdRel = stripSdcardPrefix(path);
+        if (sdRel != null && !sdRel.isEmpty()) {
+            if (sdRel.equals("StealthBackups") || sdRel.startsWith("StealthBackups/") ||
+                    sdRel.equals("KuySpoof") || sdRel.startsWith("KuySpoof/")) {
+                return BLOCK_PATH;
+            }
+            if (sIsolateStorage && !isAllowedIsolatedSdcardRel(sdRel)) {
+                return BLOCK_PATH;
+            }
         }
         if (!sStock && sSpoofBuildPropPath != null) {
             if (path.equals("/system/build.prop") ||
@@ -188,18 +477,18 @@ public final class StealthProfileHook {
     }
 
     public static String filterSettingForCallingUid(String name, String value) {
-        if (!sEnrolled || Process.myUid() < Process.FIRST_APPLICATION_UID || name == null) {
+        if (!sEnrolled || !isUserAppProcess() || name == null) {
             return value;
         }
         if ("android_id".equals(name) && sSsaid != null && !sSsaid.isEmpty()) {
             return sSsaid;
         }
-        if (!sStock && !TextUtils.isEmpty(sSpoofedModel) &&
+        if (!TextUtils.isEmpty(sBtName) &&
                 ("device_name".equals(name) || "bluetooth_name".equals(name))) {
-            return sSpoofedModel;
+            return sBtName;
         }
-        if (!sStock && !TextUtils.isEmpty(sWifiMac) && "bluetooth_address".equals(name)) {
-            return sWifiMac;
+        if (!TextUtils.isEmpty(sBtMac) && "bluetooth_address".equals(name)) {
+            return sBtMac;
         }
         if ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
             "development_settings_enabled".equals(name) || "mock_location".equals(name) ||
@@ -207,11 +496,14 @@ public final class StealthProfileHook {
             "usb_mass_storage_enabled".equals(name)) {
             return "0";
         }
+        if ("mock_location_app".equals(name)) {
+            return "";
+        }
         return value;
     }
 
     public static String filterSystemProperty(String key, String orig) {
-        if (!sEnrolled || Process.myUid() < Process.FIRST_APPLICATION_UID || key == null) {
+        if (!sEnrolled || !isUserAppProcess() || key == null) {
             return orig;
         }
         String ov;
@@ -253,14 +545,51 @@ public final class StealthProfileHook {
         return orig;
     }
 
+    private static boolean isGoogleAccountType(String type) {
+        return "com.google".equals(type)
+                || "com.google.work".equals(type)
+                || type.startsWith("com.google.android.gms");
+    }
+
+    private static boolean isOwnAccountType(String activePkg, String accType) {
+        if (TextUtils.isEmpty(activePkg) || TextUtils.isEmpty(accType)) {
+            return false;
+        }
+        if (accType.equals(activePkg) || accType.startsWith(activePkg + ".")) {
+            return true;
+        }
+        int dot1 = activePkg.indexOf('.');
+        if (dot1 > 0) {
+            int dot2 = activePkg.indexOf('.', dot1 + 1);
+            String pfx2 = (dot2 > 0) ? activePkg.substring(0, dot2) : activePkg;
+            if (!"com.android".equals(pfx2) && !"com.google".equals(pfx2)
+                    && (accType.equals(pfx2) || accType.startsWith(pfx2 + "."))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static Account[] filterAccounts(Account[] orig) {
-        if (!sEnrolled || orig == null || orig.length == 0 || sStock || !sHideApplist) {
+        if (!sEnrolled || orig == null || orig.length == 0 || !isUserAppProcess()) {
             return orig;
         }
         List<Account> out = new ArrayList<>(orig.length);
         for (Account a : orig) {
-            if (a != null && a.type != null &&
-                (a.type.contains("zhiliaoapp") || a.type.contains("bytedance"))) {
+            if (a == null || a.type == null) {
+                continue;
+            }
+            if (isGoogleAccountType(a.type)) {
+                if (sIsolateGoogleAccounts) {
+                    continue;
+                }
+                out.add(a);
+                continue;
+            }
+            if (sHideApplist && (a.type.contains("zhiliaoapp") || a.type.contains("bytedance"))) {
+                continue;
+            }
+            if (sStrictApplist && !isOwnAccountType(sActivePkg, a.type)) {
                 continue;
             }
             out.add(a);
@@ -450,14 +779,45 @@ public final class StealthProfileHook {
         } catch (Throwable ignored) {}
     }
 
+    private static boolean isAospTestKeysSignature(PackageInfo pi) {
+        try {
+            Signature first = null;
+            if (pi.signatures != null && pi.signatures.length > 0) {
+                first = pi.signatures[0];
+            } else if (pi.signingInfo != null) {
+                java.lang.reflect.Method m = pi.signingInfo.getClass().getMethod("getApkContentsSigners");
+                Object arrObj = m.invoke(pi.signingInfo);
+                if (arrObj instanceof Signature[]) {
+                    Signature[] arr = (Signature[]) arrObj;
+                    if (arr.length > 0) first = arr[0];
+                }
+            }
+            if (first == null) return false;
+            byte[] der = first.toByteArray();
+            if (der == null || der.length == 0) return false;
+            java.security.cert.CertificateFactory cf =
+                    java.security.cert.CertificateFactory.getInstance("X.509");
+            java.security.cert.X509Certificate cert =
+                    (java.security.cert.X509Certificate) cf.generateCertificate(
+                            new java.io.ByteArrayInputStream(der));
+            String dn = cert.getSubjectX500Principal().getName().toLowerCase(java.util.Locale.US);
+            return dn.contains("android@android.com")
+                    || dn.contains("android debug")
+                    || dn.contains("test-keys");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static void filterPackageInfo(String pkg, PackageInfo pi) {
-        if (pi == null || pkg == null ||
-                Process.myUid() < Process.FIRST_APPLICATION_UID) {
+        if (pi == null || pkg == null || !isUserAppProcess() || isProtectedGoogleSystemPkg(sActivePkg)) {
             return;
         }
-        // Always present an OEM-coherent X.509 signer on the "android" platform package
-        // matching the host device OEM on stock profiles and the claimed OEM on spoofed profiles.
-        if ("android".equals(pkg) && (pi.signatures != null || pi.signingInfo != null)) {
+        // Only override the "android" platform package signer when spoofing a non-stock OEM profile
+        // OR when the host ROM is signed with AOSP test-keys. Release-key host ROMs and GMS/Play Store
+        // keep the authentic platform certificate untouched (safe for AlwaysStrong / TrickyStore / PIF).
+        if ("android".equals(pkg) && (pi.signatures != null || pi.signingInfo != null)
+                && ((sEnrolled && !sStock) || isAospTestKeysSignature(pi))) {
             Signature oemSig = getCoherentPlatformSignature();
             if (oemSig != null) {
                 if (pi.signatures != null && pi.signatures.length > 0) {
@@ -465,9 +825,20 @@ public final class StealthProfileHook {
                 }
                 if (pi.signingInfo != null) {
                     try {
-                        pi.signingInfo = new SigningInfo(new PackageParser.SigningDetails(
-                                new Signature[] { oemSig },
-                                PackageParser.SigningDetails.SignatureSchemeVersion.SIGNING_BLOCK_V2));
+                        Signature[] sigArr = new Signature[] { oemSig };
+                        Class<?> sdCls;
+                        try {
+                            // Android 13+ (API 33+)
+                            sdCls = Class.forName("android.content.pm.SigningDetails");
+                        } catch (ClassNotFoundException e) {
+                            // Android 10-12 (API 29-32)
+                            sdCls = Class.forName("android.content.pm.PackageParser$SigningDetails");
+                        }
+                        java.lang.reflect.Constructor<?> sdCtor = sdCls.getConstructor(Signature[].class, int.class);
+                        Object sdObj = sdCtor.newInstance((Object) sigArr, Integer.valueOf(2));
+                        java.lang.reflect.Constructor<SigningInfo> siCtor =
+                                SigningInfo.class.getConstructor(sdCls);
+                        pi.signingInfo = siCtor.newInstance(sdObj);
                     } catch (Throwable ignored) {}
                 }
             }
@@ -475,10 +846,55 @@ public final class StealthProfileHook {
         if (!sEnrolled) {
             return;
         }
+        if (pkg.equals(sActivePkg)) {
+            if (sInstallTimeMs > 0L) {
+                pi.firstInstallTime = sInstallTimeMs;
+                pi.lastUpdateTime = (sUpdateTimeMs >= sInstallTimeMs) ? sUpdateTimeMs : sInstallTimeMs;
+            } else if (pi.firstInstallTime > 0L) {
+                long deltaMs = computeDeterministicInstallDeltaMs(sProfileSeed, pkg);
+                pi.firstInstallTime = Math.max(1577836800000L, pi.firstInstallTime - deltaMs);
+                if (pi.lastUpdateTime < pi.firstInstallTime) {
+                    pi.lastUpdateTime = pi.firstInstallTime;
+                }
+            }
+        } else if (pi.firstInstallTime > 0L && (pi.applicationInfo == null
+                || (pi.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)) {
+            long deltaMs = computeDeterministicInstallDeltaMs(sProfileSeed, pkg);
+            pi.firstInstallTime = Math.max(1577836800000L, pi.firstInstallTime - deltaMs);
+            if (pi.lastUpdateTime > 0L) {
+                pi.lastUpdateTime = Math.max(pi.firstInstallTime, pi.lastUpdateTime - (deltaMs / 2L));
+            }
+        }
+        if (shouldHideMockLocation() && !pkg.equals(sActivePkg) && pi.requestedPermissions != null) {
+            int mockIdx = -1;
+            for (int i = 0; i < pi.requestedPermissions.length; i++) {
+                if ("android.permission.ACCESS_MOCK_LOCATION".equals(pi.requestedPermissions[i])) {
+                    mockIdx = i;
+                    break;
+                }
+            }
+            if (mockIdx >= 0) {
+                int oldLen = pi.requestedPermissions.length;
+                String[] newPerms = new String[oldLen - 1];
+                int[] newFlags = (pi.requestedPermissionsFlags != null
+                        && pi.requestedPermissionsFlags.length == oldLen)
+                        ? new int[oldLen - 1] : null;
+                int dst = 0;
+                for (int i = 0; i < oldLen; i++) {
+                    if (i == mockIdx) continue;
+                    newPerms[dst] = pi.requestedPermissions[i];
+                    if (newFlags != null) newFlags[dst] = pi.requestedPermissionsFlags[i];
+                    dst++;
+                }
+                pi.requestedPermissions = newPerms;
+                if (newFlags != null) pi.requestedPermissionsFlags = newFlags;
+            }
+        }
         if (sHideApplist && !pkg.equals(sActivePkg) &&
             (pkg.contains("stealthprofiles") || pkg.contains("magisk") ||
              pkg.contains("resukisu") || pkg.contains("bakasu") ||
-             pkg.contains("lsposed") || pkg.contains("xposed"))) {
+             pkg.contains("lsposed") || pkg.contains("xposed") ||
+             android.os.RomStealth.isDefaultHiddenMockPackage(pkg))) {
             pi.packageName = "com.android.hidden";
         }
     }
@@ -496,6 +912,28 @@ public final class StealthProfileHook {
         if (!TextUtils.isEmpty(k) && !TextUtils.isEmpty(v)) {
             sProps.put(k, v);
         }
+    }
+
+    private static long parsePositiveLong(String s) {
+        if (TextUtils.isEmpty(s)) return 0L;
+        try {
+            long v = Long.parseLong(s.trim());
+            return v > 0L ? v : 0L;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    private static long computeDeterministicInstallDeltaMs(String seed, String pkg) {
+        int h = 0x811c9dc5;
+        String src = (seed != null ? seed : "0") + "|" + (pkg != null ? pkg : "");
+        for (int i = 0; i < src.length(); i++) {
+            h ^= (src.charAt(i) & 0xff);
+            h *= 0x01000193;
+        }
+        long uh = h & 0xffffffffL;
+        // Shift 1..90 days in ms so profiles never share identical install timestamps
+        return (1L + (uh % 90L)) * 86400000L + ((uh >>> 8) % 86400000L);
     }
 
     private static long computeDeterministicBuildUtc(String fp, String rel) {
@@ -626,6 +1064,55 @@ public final class StealthProfileHook {
         return "\"" + prefixes[idx] + num + "\"";
     }
 
+    private static byte[] parseHexBytes(String hex, int expectedLen) {
+        if (hex == null || hex.length() != expectedLen * 2) return null;
+        byte[] out = new byte[expectedLen];
+        for (int i = 0; i < expectedLen; i++) {
+            int hi = Character.digit(hex.charAt(i * 2), 16);
+            int lo = Character.digit(hex.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+
+    private static String buildMacFromBootId(String bootHex) {
+        if (bootHex == null || bootHex.length() < 12) return null;
+        byte[] b = parseHexBytes(bootHex.substring(0, 12), 6);
+        if (b == null) return null;
+        int b0 = ((b[0] & 0xFC) | 0x02) & 0xFE;
+        return String.format(java.util.Locale.US, "%02x:%02x:%02x:%02x:%02x:%02x",
+                b0, b[1] & 0xFF, b[2] & 0xFF, b[3] & 0xFF, b[4] & 0xFF, b[5] & 0xFF);
+    }
+
+    private static String buildDeterministicUuidV4(String seed, String domain) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] h = md.digest((domain + "|" + (seed != null ? seed : "0")).getBytes(StandardCharsets.UTF_8));
+            h[6] = (byte) ((h[6] & 0x0F) | 0x40); // UUID v4
+            h[8] = (byte) ((h[8] & 0x3F) | 0x80); // RFC 4122 variant
+            return String.format(java.util.Locale.US,
+                    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                    h[0] & 0xFF, h[1] & 0xFF, h[2] & 0xFF, h[3] & 0xFF,
+                    h[4] & 0xFF, h[5] & 0xFF, h[6] & 0xFF, h[7] & 0xFF,
+                    h[8] & 0xFF, h[9] & 0xFF, h[10] & 0xFF, h[11] & 0xFF,
+                    h[12] & 0xFF, h[13] & 0xFF, h[14] & 0xFF, h[15] & 0xFF);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String buildDeterministicGsfId(String seed) {
+        String s = !TextUtils.isEmpty(seed) ? seed : "0";
+        long h1 = 0xcbf29ce484222325L;
+        for (int i = 0; i < s.length(); i++) {
+            h1 ^= (s.charAt(i) & 0xffL);
+            h1 *= 0x100000001b3L;
+        }
+        long gsfVal = (h1 & 0x3fffffffffffffffL) | 0x3000000000000000L;
+        return Long.toString(gsfVal);
+    }
+
     private static byte[] buildWidevineId(String seed) {
         try {
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
@@ -665,12 +1152,14 @@ public final class StealthProfileHook {
     }
 
     public static void applyForPackage(String packageName) {
-        if (sLoaded || TextUtils.isEmpty(packageName) ||
-            Process.myUid() < Process.FIRST_APPLICATION_UID) {
+        if (sLoaded || TextUtils.isEmpty(packageName) || !isUserAppProcess()) {
             return;
         }
         sLoaded = true;
         sActivePkg = packageName;
+        if (isProtectedGoogleSystemPkg(packageName)) {
+            return;
+        }
         String confPath = "/data/data/" + packageName + "/.stealth_profile.conf";
         File cf = new File(confPath);
         if (!cf.exists() || !cf.canRead()) {
@@ -693,6 +1182,14 @@ public final class StealthProfileHook {
         String preset = map.get("PRESET");
         sStock = "stock".equals(preset);
         sHideApplist = "1".equals(map.get("HIDE_APPS")) || "1".equals(map.get("HIDE_APPLIST"));
+        sStrictApplist = !"0".equals(map.get("STRICT_APPLIST"));
+        sHideMock = !"0".equals(map.get("HIDE_MOCK"));
+        sIsolateGoogleAccounts = !"0".equals(map.get("ISOLATE_GOOGLE"));
+        sIsolateCustomTabs = "1".equals(map.get("ISOLATE_CUSTOM_TABS"));
+        sIsolateStorage = !"0".equals(map.get("STORAGE_ISOLATION"));
+        sUptimeOffSec = parsePositiveLong(map.get("UPTIME_OFF"));
+        sInstallTimeMs = parsePositiveLong(map.get("INSTALL_TIME"));
+        sUpdateTimeMs = parsePositiveLong(map.get("UPDATE_TIME"));
         if (!TextUtils.isEmpty(map.get("SSAID"))) {
             sSsaid = map.get("SSAID");
         }
@@ -700,6 +1197,30 @@ public final class StealthProfileHook {
         if (!TextUtils.isEmpty(instPkg) && !"system".equals(instPkg)) {
             sInstallerPkg = instPkg;
         }
+
+        // Always isolate per-profile software & Google identifiers in BOTH stock and spoofed modes
+        String serialCfg = map.get("SERIAL");
+        String bootHexCfg = map.get("BOOT_ID");
+        String idSeed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (serialCfg != null ? serialCfg : packageName);
+        sProfileSeed = idSeed;
+        String gaidCfg = map.get("GAID");
+        sGaid = !TextUtils.isEmpty(gaidCfg) ? gaidCfg : buildDeterministicUuidV4(idSeed, "rom_stealth_gaid");
+        String appSetCfg = map.get("APP_SET_ID");
+        sAppSetId = !TextUtils.isEmpty(appSetCfg) ? appSetCfg : buildDeterministicUuidV4(idSeed, "rom_stealth_appset");
+        String gsfCfg = map.get("GSF_ID");
+        sGsfId = !TextUtils.isEmpty(gsfCfg) ? gsfCfg : buildDeterministicGsfId(idSeed);
+        byte[] drmFromCfg = parseHexBytes(map.get("MEDIA_DRM_ID"), 32);
+        sWidevineId = (drmFromCfg != null) ? drmFromCfg : buildWidevineId(idSeed);
+        String macFromBoot = buildMacFromBootId(bootHexCfg);
+        sWifiMac = (macFromBoot != null) ? macFromBoot : buildLocalMac(idSeed, 5);
+        sWifiBssid = buildLocalMac(idSeed, 6);
+        sWifiSsid = buildWifiSsid(idSeed);
+        String btSeed = !TextUtils.isEmpty(bootHexCfg) ? bootHexCfg : idSeed;
+        sBtMac = buildLocalMac(btSeed, 7).toUpperCase(java.util.Locale.US);
+        String cfgModel = map.get("MODEL");
+        sBtName = (!sStock && !TextUtils.isEmpty(cfgModel))
+                ? cfgModel
+                : (!TextUtils.isEmpty(Build.MODEL) ? Build.MODEL : "Android");
 
         if (sStock) {
             writeOemOtaCertsZip(confPath);
@@ -722,20 +1243,15 @@ public final class StealthProfileHook {
         String platform = map.get("PLATFORM");
         String hardware = map.get("HARDWARE");
         String fp = map.get("FINGERPRINT");
-        String serial = map.get("SERIAL");
+        String serial = serialCfg;
 
         String bLow = (brand != null) ? brand.toLowerCase(java.util.Locale.US) : "";
         sTargetBrandLow = bLow;
-        String idSeed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (serial != null ? serial : packageName);
         String tac = computeTacForBrand(bLow);
         sImei0 = buildLuhnImei(tac, idSeed, 1);
         sImei1 = buildLuhnImei(tac, idSeed, 2);
         sSimSerial = buildNumericId("896210", 19, idSeed, 3);
         sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
-        sWifiMac = buildLocalMac(idSeed, 5);
-        sWifiBssid = buildLocalMac(idSeed, 6);
-        sWifiSsid = buildWifiSsid(idSeed);
-        sWidevineId = buildWidevineId(idSeed);
         sSpoofedModel = !TextUtils.isEmpty(model) ? model : null;
         sSpoofedMfg = !TextUtils.isEmpty(mfg) ? mfg : brand;
         sRadioVersion = computeRadioForBrand(bLow, device);

@@ -468,14 +468,14 @@ public class ProfileQuickSwitchActivity extends Activity {
                     @Override public void run() {
                         final String res = ProfileBridge.exec(
                                 ProfileQuickSwitchActivity.this,
-                                "create " + mPkg + " " + name + " pixel6 1");
+                                "create " + mPkg + " " + name + " auto 1");
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
                                 if (res != null && res.startsWith("ERR:")) {
                                     setBusy(false, null);
                                     Toast.makeText(ProfileQuickSwitchActivity.this, res, Toast.LENGTH_LONG).show();
                                 } else {
-                                    switchAndLaunch(name);
+                                    launchTargetApp();
                                 }
                             }
                         });

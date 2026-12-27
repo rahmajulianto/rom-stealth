@@ -51,6 +51,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class RomStealthFragment extends SettingsPreferenceFragment {
     private static final String KEY_APP_PROFILES = "stealth_open_app_profiles";
     private static final String KEY_HIDE_DEV = "stealth_hide_dev";
+    private static final String KEY_HIDE_MOCK_GLOBAL = "stealth_hide_mock_global";
+    private static final String KEY_HIDE_MOCK_APPS = "stealth_hide_mock_apps";
     private static final String KEY_HIDE_APPLIST = "stealth_hide_applist";
     private static final String KEY_HIDDEN_PKGS = "stealth_hidden_pkgs";
     private static final String KEY_HIDE_A11Y = "stealth_hide_a11y";
@@ -103,6 +105,10 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         bindPicker(KEY_HIDE_DEV, RomStealth.KEY_HIDE_DEV_APPS,
                 getString(R.string.rom_stealth_hide_dev_title),
                 getString(R.string.rom_stealth_hide_dev_summary), false);
+        bindHideMockSwitch();
+        bindPicker(KEY_HIDE_MOCK_APPS, RomStealth.KEY_HIDE_MOCK_APPS,
+                getString(R.string.rom_stealth_hide_mock_apps_title),
+                getString(R.string.rom_stealth_hide_mock_apps_summary), false);
         bindPicker(KEY_HIDE_APPLIST, RomStealth.KEY_HIDE_APP_LIST_APPS,
                 getString(R.string.rom_stealth_hide_applist_title),
                 getString(R.string.rom_stealth_hide_applist_summary), false);
@@ -121,6 +127,20 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
     public void onResume() {
         super.onResume();
         refreshSummaries();
+    }
+
+    private void bindHideMockSwitch() {
+        SwitchPreference sw = (SwitchPreference) findPreference(KEY_HIDE_MOCK_GLOBAL);
+        final Context ctx = getPrefContext();
+        if (sw == null || ctx == null) return;
+        boolean enabled = Settings.Secure.getInt(
+                ctx.getContentResolver(), RomStealth.KEY_HIDE_MOCK_LOCATION, 1) == 1;
+        sw.setChecked(enabled);
+        sw.setOnPreferenceChangeListener((preference, newValue) -> {
+            boolean on = Boolean.TRUE.equals(newValue);
+            Settings.Secure.putInt(ctx.getContentResolver(), RomStealth.KEY_HIDE_MOCK_LOCATION, on ? 1 : 0);
+            return true;
+        });
     }
 
     private void bindAutoAdbSwitch() {
@@ -411,6 +431,8 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
 
         updateCountSummary(KEY_HIDE_DEV, RomStealth.KEY_HIDE_DEV_APPS,
                 getString(R.string.rom_stealth_hide_dev_summary));
+        updateCountSummary(KEY_HIDE_MOCK_APPS, RomStealth.KEY_HIDE_MOCK_APPS,
+                getString(R.string.rom_stealth_hide_mock_apps_summary));
         updateCountSummary(KEY_HIDE_APPLIST, RomStealth.KEY_HIDE_APP_LIST_APPS,
                 getString(R.string.rom_stealth_hide_applist_summary));
         updateCountSummary(KEY_HIDDEN_PKGS, RomStealth.KEY_HIDDEN_PACKAGES,
@@ -422,7 +444,7 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         if (stPref != null) {
             String se = SELinux.isSELinuxEnforced() ? "Enforcing" : "Permissive";
             String svc = SystemProperties.get("init.svc.sys_cfg_sync", "stopped");
-            String krel = System.getProperty("os.version", "4.4.247-perf");
+            String krel = System.getProperty("os.version", "unknown");
             stPref.setSummary("Kernel " + krel + " | SELinux " + se + " | Daemon " + svc);
         }
     }

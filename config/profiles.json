@@ -1,8 +1,8 @@
 {
   "profiles": {
     "full": {
-      "description": "Complete ROM Stealth suite: kernel + bionic + init + servicemanager + framework + services + Settings UI + Launcher quick switcher + native + AppProfiles",
-      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "native", "app"]
+      "description": "Complete rootless-compatible ROM Stealth suite: kernel + bionic + init + servicemanager + framework + services + Settings UI + Launcher quick switcher + SELinux policy + native + AppProfiles",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "sepolicy", "native", "app"]
     },
     "kernel-only": {
       "description": "Kernel stealth hooks only (SELinux oracle/seqno, prop_area shadow, /data/local/tmp ino, path/VMA/JDWP/SoC stealth)",
@@ -10,15 +10,15 @@
     },
     "userspace-only": {
       "description": "All userspace components without touching kernel tree",
-      "modules": ["bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "native", "app"]
+      "modules": ["bionic", "init", "servicemanager", "framework", "services", "settings_ui", "launcher", "sepolicy", "native", "app"]
     },
     "no-ui": {
-      "description": "Headless ROM Stealth (kernel + bionic + init + servicemanager + framework + services + native) without Settings UI changes",
-      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "native"]
+      "description": "Headless ROM Stealth (kernel + bionic + init + servicemanager + framework + services + sepolicy + native) without Settings UI changes",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "framework", "services", "sepolicy", "native"]
     },
     "duck-zero": {
-      "description": "Minimal set required for 0 Warning & 0 software Danger on Duck Detector (kernel + bionic + init + servicemanager + services)",
-      "modules": ["kernel", "bionic", "init", "servicemanager", "services"]
+      "description": "Minimal set required for 0 Warning & 0 software Danger on Duck Detector (kernel + bionic + init + servicemanager + services + sepolicy)",
+      "modules": ["kernel", "bionic", "init", "servicemanager", "services", "sepolicy"]
     }
   }
 }

@@ -1,10 +1,11 @@
 #!/system/bin/sh
-# sys_cfg_sync - Root worker daemon (u:r:ksu:s0) for zero-prompt, zero-AVC App Profiles UI
+# sys_cfg_sync - Rootless-compatible AOSP worker daemon (u:r:sys_cfg_sync:s0) for zero-prompt, zero-AVC App Profiles UI
 APP_IPC="/data/data/com.android.stealthprofiles/files/ipc"
 CTL="/system/bin/sys_cfg_ctl"
+mkdir -p /data/misc/stealth_profiles/.tmp 2>/dev/null
+chmod 700 /data/misc/stealth_profiles /data/misc/stealth_profiles/.tmp 2>/dev/null
+export TMPDIR="/data/misc/stealth_profiles/.tmp"
 
-echo 1 > /proc/sys/kernel/yama/ptrace_scope 2>/dev/null
-rm -rf /data/local/tmp/stealth_profiles 2>/dev/null
 "$CTL" sync-all >/dev/null 2>&1
 
 process_queue() {
@@ -47,9 +48,16 @@ process_queue() {
     mv -f "$TMP" "$RES" 2>/dev/null
 }
 
+BURST=0
 while true; do
-    if [ -d "$APP_IPC" ]; then
+    if [ -s "$APP_IPC/.req" ]; then
         process_queue "$APP_IPC"
+        BURST=25
     fi
-    sleep 0.1
+    if [ "$BURST" -gt 0 ]; then
+        BURST=$((BURST - 1))
+        sleep 0.15
+    else
+        sleep 1
+    fi
 done

@@ -24,6 +24,17 @@
             android:title="@string/rom_stealth_hide_dev_title"
             android:summary="@string/rom_stealth_hide_dev_summary" />
 
+        <SwitchPreference
+            android:key="stealth_hide_mock_global"
+            android:title="@string/rom_stealth_hide_mock_global_title"
+            android:summary="@string/rom_stealth_hide_mock_global_summary"
+            android:defaultValue="true" />
+
+        <Preference
+            android:key="stealth_hide_mock_apps"
+            android:title="@string/rom_stealth_hide_mock_apps_title"
+            android:summary="@string/rom_stealth_hide_mock_apps_summary" />
+
         <Preference
             android:key="stealth_hide_applist"
             android:title="@string/rom_stealth_hide_applist_title"

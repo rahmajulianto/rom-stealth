@@ -17,14 +17,28 @@ public final class RomStealth {
     /** Apps that see Developer Options, ADB, USB debugging, and mock-location as disabled. */
     public static final String KEY_HIDE_DEV_APPS = "rom_stealth_hide_dev_apps";
 
+    /** Global toggle (1=on, 0=off; default 1) stripping mock-location flags/properties system-wide (including GMS FusedLocation). */
+    public static final String KEY_HIDE_MOCK_LOCATION = "rom_stealth_hide_mock_location";
+
+    /** Per-app list that always receives sanitized non-mock locations and hidden mock apps/AppOps. */
+    public static final String KEY_HIDE_MOCK_APPS = "rom_stealth_hide_mock_apps";
+
+    public static final String MOCK_LOCATION_PERMISSION = "android.permission.ACCESS_MOCK_LOCATION";
+
     /** Apps whose PackageManager, Accessibility, and filesystem queries hide listed packages. */
     public static final String KEY_HIDE_APP_LIST_APPS = "rom_stealth_hide_applist_apps";
+
+    /** Apps isolated from seeing any other third-party user-installed packages (keeps system & GMS). */
+    public static final String KEY_STRICT_APPLIST_APPS = "rom_stealth_strict_applist_apps";
 
     /** Extra package names hidden from apps listed in KEY_HIDE_APP_LIST_APPS. */
     public static final String KEY_HIDDEN_PACKAGES = "rom_stealth_hidden_packages";
 
     /** Apps that see zero installed/enabled Accessibility services. */
     public static final String KEY_HIDE_A11Y_APPS = "rom_stealth_hide_a11y_apps";
+
+    /** Apps restricted from reading/writing shared public /sdcard storage outside Android/{data,obb,media}. */
+    public static final String KEY_ISO_STORAGE_APPS = "rom_stealth_iso_storage_apps";
 
     /** Auto-enable ADB on boot and auto-approve PC RSA keys while keeping ro.adb.secure=1. */
     public static final String KEY_AUTO_ADB = "rom_stealth_auto_adb";
@@ -76,10 +90,55 @@ public final class RomStealth {
             ))
     );
 
+    private static final Set<String> DEFAULT_HIDDEN_MOCK_PACKAGES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "com.lexa.fakegps",
+                    "com.incorporateapps.fakegps.fre",
+                    "com.incorporateapps.fakegps_route",
+                    "com.fakegps.mock",
+                    "com.blogspot.newapphorizons.fakegps",
+                    "com.gsmartstudio.fakegps",
+                    "org.hola.gpslocation",
+                    "com.evezzon.fakegps",
+                    "com.rosteam.gpsemulator",
+                    "com.just4funtools.fakegpslocationprofessional",
+                    "com.lkr.fakelocation",
+                    "com.lerist.fakelocation",
+                    "com.txy.anywhere",
+                    "com.theappninjas.fakegpsjoystick",
+                    "com.theappninjas.gpsjoystick"
+            ))
+    );
+
+    private static volatile Set<Integer> sStrictAppListUids = Collections.emptySet();
+
     private RomStealth() {}
+
+    public static void setStrictAppListUids(Set<Integer> uids) {
+        sStrictAppListUids = (uids == null || uids.isEmpty())
+                ? Collections.emptySet()
+                : Collections.unmodifiableSet(new HashSet<>(uids));
+    }
+
+    public static boolean isStrictAppListUid(int uid) {
+        return sStrictAppListUids.contains(Integer.valueOf(uid));
+    }
 
     public static Set<String> getDefaultHiddenPackages() {
         return DEFAULT_HIDDEN_PACKAGES;
+    }
+
+    public static Set<String> getDefaultHiddenMockPackages() {
+        return DEFAULT_HIDDEN_MOCK_PACKAGES;
+    }
+
+    public static boolean isDefaultHiddenMockPackage(String pkg) {
+        return pkg != null && DEFAULT_HIDDEN_MOCK_PACKAGES.contains(pkg);
+    }
+
+    public static boolean isStandardLocationProvider(String provider) {
+        return "gps".equals(provider) || "network".equals(provider)
+                || "passive".equals(provider) || "fused".equals(provider);
     }
 
     public static Set<String> parseSet(String csv) {

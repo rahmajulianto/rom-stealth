@@ -1,0 +1,1 @@
+genfscon proc /stealth_uid_map u:object_r:proc_stealth_uid_map:s0

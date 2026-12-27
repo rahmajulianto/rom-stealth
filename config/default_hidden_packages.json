@@ -40,5 +40,22 @@
     "com.termux",
     "github.tornaco.android.thanos",
     "me.gm.cleaner"
+  ],
+  "default_hidden_mock_packages": [
+    "com.lexa.fakegps",
+    "com.incorporateapps.fakegps.fre",
+    "com.incorporateapps.fakegps_route",
+    "com.fakegps.mock",
+    "com.blogspot.newapphorizons.fakegps",
+    "com.gsmartstudio.fakegps",
+    "org.hola.gpslocation",
+    "com.evezzon.fakegps",
+    "com.rosteam.gpsemulator",
+    "com.just4funtools.fakegpslocationprofessional",
+    "com.lkr.fakelocation",
+    "com.lerist.fakelocation",
+    "com.txy.anywhere",
+    "com.theappninjas.fakegpsjoystick",
+    "com.theappninjas.gpsjoystick"
   ]
 }

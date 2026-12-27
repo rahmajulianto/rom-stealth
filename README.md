@@ -9,7 +9,7 @@
 [![Android](https://img.shields.io/badge/Android-10%20to%2014%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/COMPATIBILITY.md)
 [![Linux Kernel](https://img.shields.io/badge/Linux%20Kernel-4.4%20to%206.1%2B-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/KERNEL_GUIDE.md)
 [![Audit](https://img.shields.io/badge/stealthctl%20audit-80%2F80%20passed-22C55E?style=flat-square)](#quickstart)
-[![Tests](https://img.shields.io/badge/unit%20tests-9%2F9%20passing-22C55E?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/unit%20tests-15%2F15%20passing-22C55E?style=flat-square)](#testing)
 [![License](https://img.shields.io/badge/License-Apache%202.0-64748B?style=flat-square)](LICENSE)
 
 [Features](#what-it-does) • [Live Proof](#live-proof) • [Quickstart](#quickstart) • [Kernel Guide (ID)](docs/KERNEL_GUIDE.md) • [Compatibility](docs/COMPATIBILITY.md) • [Changelog](CHANGELOG.md)
@@ -35,8 +35,8 @@ Most privacy patches break on every ROM port because they hardcode device names,
 
 | Layer | Capabilities |
 | --- | --- |
-| **Kernel (`4.4` to `6.1+`)** | Per-UID `/proc/sys/kernel/random/boot_id`, `/sys/devices/soc0/{serial_number,machine,soc_id}`, `/proc/cpuinfo`, `/proc/meminfo` RAM scaling, `/proc/uptime` & `/proc/stat` `btime`, `wlan0`/`eth0` MAC (`net-sysfs` + `SIOCGIFHWADDR`), `/proc/net/arp`, clean `uname`/`/proc/version`, `getdents`/`stat`/`open` hiding for `stealth_uid_map`, `su`, and `/data/adb`, SELinux type oracle & `avd.seqno=1`, read-only `S_PRIVATE` shmem shadow for `system_prop:s0`. |
-| **Userspace & Framework (`A10` to `A14+`)** | Bionic `SystemProperties` filtering (preserving ARM64 thin wrappers), serial-safe `init` hardening without `ro.build.selinux`, ServiceManager hiding, live zero-reboot SSAID in `SettingsProvider`, `MediaDrm` Widevine `deviceUniqueId` & `L1`, `WifiInfo`/`WifiManager`/`TelephonyManager` scan & ID isolation, GSF `android_id`, OEM X.509 platform signers, PMS Hide AppList + `getpriority` guard. |
+| **Kernel (`4.4` to `6.12+`)** | Per-UID `/proc/sys/kernel/random/boot_id`, `/sys/devices/soc0/{serial_number,machine,soc_id}`, `/proc/cpuinfo`, `/proc/meminfo` RAM scaling, `user_statfs` storage capacity & `f_fsid` isolation (`STORAGE_GB`, `div64_u64`), `/proc/uptime` & `/proc/stat` `btime` + `prctl(0x53544C52U)` uptime bridge, `wlan0`/`eth0` MAC (`net-sysfs`, `SIOCGIFHWADDR`, and `rtnetlink` `IFLA_ADDRESS`/`IFLA_PERM_ADDRESS`), `/proc/net/arp`, VFS blocking of flash CID/serial, `/proc/partitions`, `/proc/bus/input/devices`, battery wear/cycles, and `midr_el1` for enrolled UIDs, dynamic version-matching `uname`/`/proc/version`, `getdents`/`stat`/`open` hiding (`int` and Linux `6.1+` `bool` `filldir`/`filldir64`), kernel VFS public `/sdcard/` isolation (`iso_storage`), SELinux type oracle & `avd.seqno=1`, universal read-only `S_PRIVATE` shmem shadows for ALL `/dev/__properties__/*` tries AND `build.prop`, plus `prctl(0x53544C51U)` for 0 ms Bionic `.stealth_sprop` discovery. |
+| **Userspace, Google & Mock Location (`A10` to `A14+`)** | Rootless SELinux domain `u:r:sys_cfg_sync:s0` (`sepolicy/private/`), rootless `/data/misc/stealth_profiles` store, zero-trampoline Bionic `SystemProperties` (32/64-bit, 0 ms), aligned `CLOCK_BOOTTIME` (`android_os_SystemClock.cpp`, `libstealth_prop.c`, `AlarmManager` & `Location` compensation), `Settings` (`Secure`/`System`/`Global`), `TelephonyManager` (`IMEI`/`DeviceId`/`ICCID`/`IMSI`/`Line1Number`), `BluetoothAdapter` (A10–12 + Mainline APEX reflection), `PackageInfo` per-profile install/update timestamps, strict third-party app & foreign-account isolation (`STRICT_APPLIST`, keeps system & GMS), live SSAID in `SettingsProvider`, per-profile Google isolation (GAID, App Set ID SafeParcel, organic Play Install Referrer, GSF `android_id`, Widevine `deviceUniqueId`, `AccountManager`, optional Custom Tabs, Keystore 1.0 + Keystore 2.0 SQLite, `STORAGE_ISOLATION`), full-stack Mock Location privacy (`Location`, `LocationManagerService`/`MockLocationProvider`, `AppOpsService`, dynamic `ACCESS_MOCK_LOCATION` hiding), `WifiInfo`/`WifiManager` (A10 + Mainline APEX reflection), OEM X.509 signers, PMS/`ComputerEngine` Hide AppList + `getpriority` guard. |
 | **Multi-Profile App & UI** | Source-built `StealthProfiles` priv-app with non-destructive `/data/data` + `AndroidKeyStore` profile switching, `.tar.gz` backup/restore, 5,284-device preset DB, and Material You Light/Dark `RomStealthFragment` inside Settings. |
 
 ---
@@ -77,10 +77,14 @@ python3 rom-stealth/stealthctl.py apply /path/to/aosp --profile full
 python3 rom-stealth/stealthctl.py audit /path/to/aosp --kernel-dir kernel/xiaomi/sdm660
 ```
 
-Add one line to your device/vendor makefile:
+Add one line to your device/vendor product makefile and one line to your `BoardConfig.mk`:
 
 ```makefile
+# device.mk / product makefile:
 $(call inherit-product, external/rom-stealth/device/rom_stealth.mk)
+
+# BoardConfig.mk (rootless SELinux policy + rootfs folders; Kati-safe on A10-A14+):
+-include external/rom-stealth/device/BoardConfigStealth.mk
 ```
 
 ### 3. Build & verify on device
@@ -106,7 +110,7 @@ python3 rom-stealth/stealthctl.py verify-device --serial <adb_serial>
 | --- | --- |
 | `stealthctl.py` / `tools_common.py` | CLI (`probe`, `apply`, `audit`, `verify-device`, `parse-duck`, `gen-otacerts`) and tree detector |
 | `kernel/common/` | `rom_stealth.h` and `mm/rom_stealth_prop.c` (`strsep` parser, `LINUX_VERSION_CODE` guards) |
-| `kernel/hooks/kernel_patcher.py` | Version-adaptive kernel patcher covering 21 hook sites |
+| `kernel/hooks/kernel_patcher.py` | Version-adaptive kernel patcher covering 22 hook sites |
 | `kernel/patches/reference-4.4-sdm660/` | 23 verified unified diffs exported from the `v31` kernel build |
 | `userspace/` | Patchers for `bionic`, `init`, `servicemanager`, `framework`, `services`, `settings_ui`, plus AOSP 10 diffs |
 | `native/` | `libstealth_prop.c`, `sys_cfg_ctl`, `sys_cfg_sync`, `init.sys_cfg.rc`, `stealth_devices.db` |

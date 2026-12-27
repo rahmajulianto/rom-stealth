@@ -2,6 +2,7 @@
 """Shared environment probing, idempotent file patching, and audit helpers for ROM Stealth."""
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 import re
 import shutil
@@ -171,7 +172,12 @@ def copy_file_idempotent(
     if dry_run:
         return PatchResult(component, str(dst), "DRY_RUN", f"Would copy from {src.name}")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
+    # Use copyfile (not copy2) so mtime is always refreshed for incremental Ninja/Make builds.
+    shutil.copyfile(src, dst)
+    try:
+        os.utime(dst, None)
+    except OSError:
+        pass
     if executable:
         try:
             dst.chmod(0o755)

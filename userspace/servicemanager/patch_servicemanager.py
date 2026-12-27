@@ -63,10 +63,32 @@ def apply_servicemanager(env: AospEnvironment, dry_run: bool = False) -> List[Pa
         "hide_custom_svcs",
         [
             (
-                "android11+-cpp-listServices",
+                "android13..14-cpp-listServices",
+                """    outList->reserve(toReserve);
+    for (auto const& [name, service] : mNameToService) {
+        (void) service;
+
+        if (service.dumpPriority & dumpPriority) {
+            outList->push_back(name);
+        }
+    }""",
+                """    auto rs_ctx = mAccess->getCallingContext();
+    bool hide_custom_svcs = ((rs_ctx.uid % 100000U) >= 10000U);
+    outList->reserve(toReserve);
+    for (auto const& [name, service] : mNameToService) {
+        (void) service;
+
+        if (service.dumpPriority & dumpPriority) {
+            if (hide_custom_svcs && name.rfind("lineage", 0) == 0) continue;
+            outList->push_back(name);
+        }
+    }""",
+            ),
+            (
+                "android11..12-cpp-listServices",
                 """    for (auto const& [name, service] : mNameToService) {
         if ((service.dumpPriority & dumpPriority) == 0) continue;""",
-                """    bool hide_custom_svcs = (multiuser_get_app_id(ctx.uid) >= AID_APP);
+                """    bool hide_custom_svcs = ((ctx.uid % 100000U) >= 10000U);
     for (auto const& [name, service] : mNameToService) {
         if ((service.dumpPriority & dumpPriority) == 0) continue;
         if (hide_custom_svcs && name.rfind("lineage", 0) == 0) continue;""",

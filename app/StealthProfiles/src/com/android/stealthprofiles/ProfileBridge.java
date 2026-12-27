@@ -50,8 +50,8 @@ public final class ProfileBridge {
                     return "ERR:Failed to queue IPC request";
                 }
 
-                // Wait up to 8 seconds (160 x 50ms) for root stealth_profiled response
-                for (int i = 0; i < 160; i++) {
+                // Wait up to 30 seconds (600 x 50ms) for sys_cfg_sync response (covers large backup/restore tarballs)
+                for (int i = 0; i < 600; i++) {
                     Thread.sleep(50);
                     if (res.exists() && res.length() > 0) {
                         String raw = readFile(res);
@@ -61,7 +61,7 @@ public final class ProfileBridge {
                         }
                     }
                 }
-                return "ERR:Daemon stealth_profiled timeout (no response in 8s)";
+                return "ERR:Daemon sys_cfg_sync timeout (no response in 30s)";
             } catch (Throwable t) {
                 return "ERR:" + t.getMessage();
             }

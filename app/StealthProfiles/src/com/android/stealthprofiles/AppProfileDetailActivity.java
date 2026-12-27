@@ -39,8 +39,8 @@ public class AppProfileDetailActivity extends Activity {
     private int mUid;
     private String mActiveProfile = "default";
     private String mCurrentPreset = "stock";
-    private String mPendingCreatePresetKey = "pixel6";
-    private String mPendingCreatePresetLabel = "Google Pixel 6 (Default)";
+    private String mPendingCreatePresetKey = "auto";
+    private String mPendingCreatePresetLabel = "Auto (Match Host Android)";
     private TextView mTvCreatePresetVal;
     private final List<String> mExistingProfiles = new ArrayList<String>();
 
@@ -53,7 +53,11 @@ public class AppProfileDetailActivity extends Activity {
     private LinearLayout mProfileList;
     private Switch mSwNative;
     private Switch mSwHideApps;
+    private Switch mSwStrictApps;
     private Switch mSwClip;
+    private Switch mSwGoogleAccounts;
+    private Switch mSwCustomTabs;
+    private Switch mSwStorage;
     private TextView mTvInstallerVal;
     private String mCurrentInstaller = "system";
     private TextView mBtnNewProfile;
@@ -88,6 +92,13 @@ public class AppProfileDetailActivity extends Activity {
         mLabel = getIntent().getStringExtra("label");
         mUid = getIntent().getIntExtra("uid", 0);
         if (mPkg == null) { finish(); return; }
+        if (mUid <= 0 || TextUtils.isEmpty(mLabel)) {
+            try {
+                android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(mPkg, 0);
+                if (mUid <= 0) mUid = ai.uid;
+                if (TextUtils.isEmpty(mLabel)) mLabel = getPackageManager().getApplicationLabel(ai).toString();
+            } catch (Throwable ignored) {}
+        }
 
         Drawable appIcon = null;
         try { appIcon = getPackageManager().getApplicationIcon(mPkg); } catch (Throwable ignored) {}
@@ -216,7 +227,11 @@ public class AppProfileDetailActivity extends Activity {
         root.addView(ui.makeSectionHeader("PRIVACY ISOLATION"));
         mSwNative = addSwitchRow(root, "Deep Native Property Sync", "Syncs C/C++ getprop & kernel /proc identity", "DEEP_NATIVE");
         mSwHideApps = addSwitchRow(root, "Isolate Installed Apps", "Enrolls app in ROM Stealth Hide AppList", "HIDE_APPS");
+        mSwStrictApps = addSwitchRow(root, "Isolate All User Apps", "Hides all other installed user apps (keeps system & Google Play Services)", "STRICT_APPLIST");
         mSwClip = addSwitchRow(root, "Block Background Clipboard", "Denies READ_CLIPBOARD via AppOps", "CLIP_GUARD");
+        mSwGoogleAccounts = addSwitchRow(root, "Isolate Google Accounts", "Hides host com.google accounts & isolates GAID/AppSetId/GSF per profile", "ISOLATE_GOOGLE");
+        mSwCustomTabs = addSwitchRow(root, "Isolate Custom Tabs", "Hides Chrome Custom Tabs so web logins stay inside app WebView", "ISOLATE_CUSTOM_TABS");
+        mSwStorage = addSwitchRow(root, "Isolate Public Storage", "Blocks shared /sdcard access & MANAGE_EXTERNAL_STORAGE (keeps Android/data & Photo Picker)", "STORAGE_ISOLATION");
 
         // Install Source row (Play Store / Huawei AppGallery / OEM stores)
         LinearLayout instRow = new LinearLayout(this);
@@ -405,7 +420,11 @@ public class AppProfileDetailActivity extends Activity {
         if (mBtnClean != null) mBtnClean.setAlpha(alpha);
         mSwNative.setEnabled(!busy);
         mSwHideApps.setEnabled(!busy);
+        if (mSwStrictApps != null) mSwStrictApps.setEnabled(!busy);
         mSwClip.setEnabled(!busy);
+        if (mSwGoogleAccounts != null) mSwGoogleAccounts.setEnabled(!busy);
+        if (mSwCustomTabs != null) mSwCustomTabs.setEnabled(!busy);
+        if (mSwStorage != null) mSwStorage.setEnabled(!busy);
     }
 
     private void showError(String msg) {
@@ -584,7 +603,11 @@ public class AppProfileDetailActivity extends Activity {
 
         mSwNative.setChecked("1".equals(st.get("DEEP_NATIVE")));
         mSwHideApps.setChecked("1".equals(st.get("HIDE_APPS")));
+        if (mSwStrictApps != null) mSwStrictApps.setChecked(!"0".equals(st.get("STRICT_APPLIST")));
         mSwClip.setChecked("1".equals(st.get("CLIP_GUARD")));
+        if (mSwGoogleAccounts != null) mSwGoogleAccounts.setChecked(!"0".equals(st.get("ISOLATE_GOOGLE")));
+        if (mSwCustomTabs != null) mSwCustomTabs.setChecked("1".equals(st.get("ISOLATE_CUSTOM_TABS")));
+        if (mSwStorage != null) mSwStorage.setChecked(!"0".equals(st.get("STORAGE_ISOLATION")));
         mCurrentInstaller = (st.containsKey("INSTALLER_PKG") && !TextUtils.isEmpty(st.get("INSTALLER_PKG")))
                 ? st.get("INSTALLER_PKG") : "system";
         if (mTvInstallerVal != null) {

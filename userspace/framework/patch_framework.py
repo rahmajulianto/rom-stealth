@@ -6,6 +6,7 @@ TelephonyManager, and AccountManager.
 """
 
 from pathlib import Path
+import re
 from typing import List
 
 from tools_common import (
@@ -15,10 +16,108 @@ from tools_common import (
     apply_anchor_variants,
     audit_marker,
     copy_file_idempotent,
+    ensure_unix_write,
 )
 
 
 REF_DIR = "userspace/patches/reference-aosp10"
+
+_RX_JAVA_GMS_ATTEST_BLOCK = re.compile(
+    r"(?:^[ \t]*//[^\n]*(?i:SafetyNet|Google Play Services|attestation|GMS)[^\n]*\n)?"
+    r"^[ \t]*if\s*\([^\n]*\"com\.google\.android\.gms(?:\.unstable)?\"[^\n]*\)\s*"
+    r"(?:\{\s*\n[ \t]*return\s+(?:KeymasterDefs\.KM_ERROR_UNIMPLEMENTED|-100)\s*;\s*\n[ \t]*\}|"
+    r"return\s+(?:KeymasterDefs\.KM_ERROR_UNIMPLEMENTED|-100)\s*;)\s*\n?",
+    re.MULTILINE,
+)
+
+_RX_CPP_AAID_GMS_BLOCK = re.compile(
+    r"(?:^[ \t]*//[^\n]*(?i:SafetyNet|Google Play Services|attestation|GMS)[^\n]*\n)?"
+    r"^[ \t]*if\s*\([^\n]*\"com\.google\.android\.gms(?:\.unstable)?\"[^\n]*\)\s*"
+    r"(?:\{\s*\n[ \t]*return\s+(?:KM_ERROR_UNIMPLEMENTED|ErrorCode::UNIMPLEMENTED|-100)\s*;\s*\n[ \t]*\}|"
+    r"return\s+(?:KM_ERROR_UNIMPLEMENTED|ErrorCode::UNIMPLEMENTED|-100)\s*;)\s*\n?",
+    re.MULTILINE,
+)
+
+_RX_CPP_KSS_UNIMPL_WRAPPER = re.compile(
+    r"([ \t]*)if\s*\(!asn1_attestation_id_result\.isOk\(\)\)\s*\{\s*\n"
+    r"[ \t]*if\s*\(asn1_attestation_id_result\.status\(\)\s*==\s*KM_ERROR_UNIMPLEMENTED\)\s*\{\s*\n"
+    r"[ \t]*return\s+KeyStoreServiceReturnCode\(KM_ERROR_UNIMPLEMENTED\);\s*\n"
+    r"[ \t]*\}\s*else\s*\{\s*\n"
+    r"[ \t]*ALOGE\(\"failed to gather attestation_id\"\);\s*\n"
+    r"(?:[ \t]*//[^\n]*\n)?"
+    r"[ \t]*asn1_attestation_id_result\s*=\s*std::vector<uint8_t>\(\);\s*\n"
+    r"[ \t]*\}\s*\n"
+    r"[ \t]*\}",
+    re.MULTILINE,
+)
+
+
+def _clean_regex_block(
+    target: Path,
+    component: str,
+    rx: re.Pattern,
+    replacement: str,
+    dry_run: bool,
+    detail_found: str,
+) -> PatchResult:
+    txt = target.read_text(encoding="utf-8", errors="ignore")
+    matches = list(rx.finditer(txt))
+    if not matches:
+        return PatchResult(component, str(target), "ALREADY", "No hardcoded GMS key attestation block present")
+    if dry_run:
+        return PatchResult(component, str(target), "DRY_RUN", f"Would remove {len(matches)} {detail_found}")
+    updated = rx.sub(replacement, txt)
+    ensure_unix_write(target, updated)
+    return PatchResult(component, str(target), "APPLIED", f"Removed {len(matches)} {detail_found}")
+
+
+def _clean_legacy_gms_attestation_blocks(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
+    """
+    Remove legacy 2020-2021 SafetyNet hacks that hardcode KM_ERROR_UNIMPLEMENTED (-100)
+    for com.google.android.gms in Android 10/11 KeyStore.java and native keystore.
+    Without removing these, TEESimulator / TrickyStore / AlwaysStrong never receive
+    attestKey() Binder calls on affected custom ROMs.
+    """
+    res: List[PatchResult] = []
+    ks_java = env.aosp_root / "frameworks/base/keystore/java/android/security/KeyStore.java"
+    if ks_java.is_file():
+        res.append(_clean_regex_block(
+            ks_java,
+            "framework.KeyStore.gms_attest_unblock",
+            _RX_JAVA_GMS_ATTEST_BLOCK,
+            "",
+            dry_run=dry_run,
+            detail_found="legacy GMS attestKey() -100 block(s)",
+        ))
+
+    ks_aaid = env.aosp_root / "system/security/keystore/keystore_attestation_id.cpp"
+    if ks_aaid.is_file():
+        res.append(_clean_regex_block(
+            ks_aaid,
+            "keystore.aaid.gms_attest_unblock",
+            _RX_CPP_AAID_GMS_BLOCK,
+            "",
+            dry_run=dry_run,
+            detail_found="legacy GMS gather_attestation_application_id() KM_ERROR_UNIMPLEMENTED block(s)",
+        ))
+
+    ks_svc = env.aosp_root / "system/security/keystore/key_store_service.cpp"
+    if ks_svc.is_file():
+        res.append(_clean_regex_block(
+            ks_svc,
+            "keystore.service.gms_attest_unblock",
+            _RX_CPP_KSS_UNIMPL_WRAPPER,
+            (
+                r"\1if (!asn1_attestation_id_result.isOk()) {\n"
+                r'\1    ALOGE("failed to gather attestation_id");\n'
+                r"\1    // Couldn't get attestation ID; just use an empty one rather than failing.\n"
+                r"\1    asn1_attestation_id_result = std::vector<uint8_t>();\n"
+                r"\1}"
+            ),
+            dry_run=dry_run,
+            detail_found="legacy KM_ERROR_UNIMPLEMENTED propagation wrapper(s)",
+        ))
+    return res
 
 
 def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
@@ -41,7 +140,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
     ))
 
-    # 2. ActivityThread.java: applyForPackage + AndroidOs path guard/redirect
+    # 2. ActivityThread.java: applyForPackage (A10-A14+) + AndroidOs path guard/redirect (access, open, stat)
     at = fwb / "core/java/android/app/ActivityThread.java"
     res.append(apply_anchor_variants(
         at,
@@ -49,9 +148,24 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         "StealthProfileHook.applyForPackage(",
         [
             (
-                "aosp10..13-handleBindApplication",
+                "aosp10..11-handleBindApplication",
                 "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());\n\n        mBoundApplication = data;",
                 "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());\n\n        if (data != null && data.appInfo != null) {\n            StealthProfileHook.applyForPackage(data.appInfo.packageName);\n        }\n        mBoundApplication = data;",
+            ),
+            (
+                "aosp12-handleBindApplication",
+                "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());\n\n        AppCompatCallbacks.install(data.disabledCompatChanges);",
+                "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());\n\n        if (data != null && data.appInfo != null) {\n            StealthProfileHook.applyForPackage(data.appInfo.packageName);\n        }\n        AppCompatCallbacks.install(data.disabledCompatChanges);",
+            ),
+            (
+                "aosp13..14-handleBindApplication",
+                "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis(),\n                data.startRequestedElapsedTime, data.startRequestedUptime);",
+                "        Process.setStartTimes(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis(),\n                data.startRequestedElapsedTime, data.startRequestedUptime);\n\n        if (data != null && data.appInfo != null) {\n            StealthProfileHook.applyForPackage(data.appInfo.packageName);\n        }",
+            ),
+            (
+                "aosp-generic-setArgV0",
+                "        Process.setArgV0(data.processName);",
+                "        Process.setArgV0(data.processName);\n        if (data != null && data.appInfo != null) {\n            StealthProfileHook.applyForPackage(data.appInfo.packageName);\n        }",
             ),
         ],
         dry_run=dry_run,
@@ -59,19 +173,72 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
     ))
     res.append(apply_anchor_variants(
         at,
-        "framework.ActivityThread.AndroidOs",
-        "StealthProfileHook.resolveStealthPath(",
+        "framework.ActivityThread.AndroidOs.access",
+        "/* rom_stealth_os_access */",
         [
             (
-                "aosp10-AndroidOs",
+                "aosp10..14-AndroidOs-access",
                 """        @Override
         public boolean access(String path, int mode) throws ErrnoException {
             if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {""",
                 """        @Override
         public boolean access(String path, int mode) throws ErrnoException {
+            /* rom_stealth_os_access */
             String sp = StealthProfileHook.resolveStealthPath(path);
             if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
                 throw new ErrnoException("access", OsConstants.ENOENT);
+            }
+            if (sp != null) {
+                path = sp;
+            }
+            if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {""",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/fwb_ActivityThread.patch",
+    ))
+    res.append(apply_anchor_variants(
+        at,
+        "framework.ActivityThread.AndroidOs.open",
+        "/* rom_stealth_os_open */",
+        [
+            (
+                "aosp10..14-AndroidOs-open",
+                """        @Override
+        public FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
+            if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {""",
+                """        @Override
+        public FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
+            /* rom_stealth_os_open */
+            String sp = StealthProfileHook.resolveStealthPath(path);
+            if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
+                throw new ErrnoException("open", OsConstants.ENOENT);
+            }
+            if (sp != null) {
+                path = sp;
+            }
+            if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {""",
+            ),
+        ],
+        dry_run=dry_run,
+        reference_patch=f"{REF_DIR}/fwb_ActivityThread.patch",
+    ))
+    res.append(apply_anchor_variants(
+        at,
+        "framework.ActivityThread.AndroidOs.stat",
+        "/* rom_stealth_os_stat */",
+        [
+            (
+                "aosp10..14-AndroidOs-stat",
+                """        @Override
+        public StructStat stat(String path) throws ErrnoException {
+            if (path != null && path.startsWith(DEPRECATE_DATA_PREFIX)) {""",
+                """        @Override
+        public StructStat stat(String path) throws ErrnoException {
+            /* rom_stealth_os_stat */
+            String sp = StealthProfileHook.resolveStealthPath(path);
+            if (StealthProfileHook.BLOCK_PATH.equals(sp)) {
+                throw new ErrnoException("stat", OsConstants.ENOENT);
             }
             if (sp != null) {
                 path = sp;
@@ -104,6 +271,42 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 return pi;
             }""",
             ),
+            (
+                "aosp14+-getPackageInfoAsUser-cached",
+                """        PackageInfo pi =
+                getPackageInfoAsUserCached(
+                        packageName,
+                        updateFlagsForPackage(flags.getValue(), userId),
+                        userId);
+        if (pi == null) {
+            throw new NameNotFoundException(packageName);
+        }
+        return pi;""",
+                """        PackageInfo pi =
+                getPackageInfoAsUserCached(
+                        packageName,
+                        updateFlagsForPackage(flags.getValue(), userId),
+                        userId);
+        if (pi == null) {
+            throw new NameNotFoundException(packageName);
+        }
+        StealthProfileHook.filterPackageInfo(pi.packageName, pi);
+        return pi;""",
+            ),
+            (
+                "aosp13+-getPackageInfoAsUser-flags",
+                """            PackageInfo pi = mPM.getPackageInfo(packageName,
+                    updateFlagsForPackage(flags.getValue(), userId), userId);
+            if (pi != null) {
+                return pi;
+            }""",
+                """            PackageInfo pi = mPM.getPackageInfo(packageName,
+                    updateFlagsForPackage(flags.getValue(), userId), userId);
+            if (pi != null) {
+                StealthProfileHook.filterPackageInfo(pi.packageName, pi);
+                return pi;
+            }""",
+            ),
         ],
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_ApplicationPackageManager.patch",
@@ -118,6 +321,24 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 "aosp10..12-getInstallerPackageName",
                 "    public String getInstallerPackageName(String packageName) {\n        try {\n            return mPM.getInstallerPackageName(packageName);",
                 "    public String getInstallerPackageName(String packageName) {\n        try {\n            return StealthProfileHook.getSpoofedInstallerPackageName(packageName, mPM.getInstallerPackageName(packageName));",
+            ),
+        ],
+        dry_run=dry_run,
+    ))
+    res.append(apply_anchor_variants(
+        apm,
+        "framework.APM.queryIntentServicesAsUser",
+        "StealthProfileHook.shouldIsolateCustomTabs()",
+        [
+            (
+                "aosp10..12-queryIntentServicesAsUser",
+                "    public List<ResolveInfo> queryIntentServicesAsUser(Intent intent, int flags, int userId) {\n        try {",
+                "    public List<ResolveInfo> queryIntentServicesAsUser(Intent intent, int flags, int userId) {\n        if (intent != null && \"android.support.customtabs.action.CustomTabsService\".equals(intent.getAction())\n                && StealthProfileHook.shouldIsolateCustomTabs()) {\n            return Collections.emptyList();\n        }\n        try {",
+            ),
+            (
+                "aosp13..14-queryIntentServicesAsUser-flags",
+                "    public List<ResolveInfo> queryIntentServicesAsUser(Intent intent, ResolveInfoFlags flags,\n            int userId) {\n        try {",
+                "    public List<ResolveInfo> queryIntentServicesAsUser(Intent intent, ResolveInfoFlags flags,\n            int userId) {\n        if (intent != null && \"android.support.customtabs.action.CustomTabsService\".equals(intent.getAction())\n                && StealthProfileHook.shouldIsolateCustomTabs()) {\n            return Collections.emptyList();\n        }\n        try {",
             ),
         ],
         dry_run=dry_run,
@@ -145,9 +366,14 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         "StealthProfileHook.getSpoofedRadioVersion()",
         [
             (
-                "aosp10..14-getRadioVersion",
+                "aosp10..11-getRadioVersion",
                 "    public static String getRadioVersion() {\n        String propVal = SystemProperties.get(TelephonyProperties.PROPERTY_BASEBAND_VERSION);",
                 "    public static String getRadioVersion() {\n        String stealthRadio = android.app.StealthProfileHook.getSpoofedRadioVersion();\n        if (stealthRadio != null) {\n            return stealthRadio;\n        }\n        String propVal = SystemProperties.get(TelephonyProperties.PROPERTY_BASEBAND_VERSION);",
+            ),
+            (
+                "aosp12..14-getRadioVersion",
+                "    public static String getRadioVersion() {\n        return joinListOrElse(TelephonyProperties.baseband_version(), null);\n    }",
+                "    public static String getRadioVersion() {\n        String stealthRadio = android.app.StealthProfileHook.getSpoofedRadioVersion();\n        if (stealthRadio != null) {\n            return stealthRadio;\n        }\n        return joinListOrElse(TelephonyProperties.baseband_version(), null);\n    }",
             ),
         ],
         dry_run=dry_run,
@@ -185,13 +411,27 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         reference_patch=f"{REF_DIR}/fwb_SystemProperties.patch",
     ))
 
-    # 6. Settings.java: Secure.getStringForUser & System.getStringForUser
+    # 6. Settings.java: Secure, System, and Global getStringForUser
     st = fwb / "core/java/android/provider/Settings.java"
     res.append(apply_anchor_variants(
         st,
         "framework.Settings.Secure",
         "android.app.StealthProfileHook.filterSettingForCallingUid(\n                    name, sNameValueCache.getStringForUser(resolver, name, userHandle))",
         [
+            (
+                "aosp13..14-Secure.getStringForUser",
+                """                throw new SecurityException("Settings.Secure." + name + " is deprecated and no" +
+                        " longer accessible. See API documentation for potential replacements.");
+            }
+
+            return sNameValueCache.getStringForUser(resolver, name, userHandle);""",
+                """                throw new SecurityException("Settings.Secure." + name + " is deprecated and no" +
+                        " longer accessible. See API documentation for potential replacements.");
+            }
+
+            return android.app.StealthProfileHook.filterSettingForCallingUid(
+                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));""",
+            ),
             (
                 "aosp10..12-Secure.getStringForUser",
                 """                        throw new SecurityException("Settings.Secure." + name
@@ -216,8 +456,49 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_Settings.patch",
     ))
+    if st.is_file():
+        st_txt = st.read_text(encoding="utf-8", errors="ignore")
+        if "return Global.getStringForUser(resolver, name, userHandle);" in st_txt:
+            res.append(apply_anchor_variants(
+                st,
+                "framework.Settings.System",
+                "/* rom_stealth_settings_system */",
+                [
+                    (
+                        "aosp13..14-System.getStringForUser",
+                        "                return Global.getStringForUser(resolver, name, userHandle);\n            }\n\n            return sNameValueCache.getStringForUser(resolver, name, userHandle);",
+                        "                return Global.getStringForUser(resolver, name, userHandle);\n            }\n\n            /* rom_stealth_settings_system */\n            return android.app.StealthProfileHook.filterSettingForCallingUid(\n                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));",
+                    ),
+                    (
+                        "aosp10..12-System.getStringForUser",
+                        "                return Global.getStringForUser(resolver, name, userHandle);\n            }\n            return sNameValueCache.getStringForUser(resolver, name, userHandle);",
+                        "                return Global.getStringForUser(resolver, name, userHandle);\n            }\n            /* rom_stealth_settings_system */\n            return android.app.StealthProfileHook.filterSettingForCallingUid(\n                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if ("return Secure.getStringForUser(resolver, name, userHandle);" in st_txt
+                or "return System.getStringForUser(resolver, name, userHandle);" in st_txt):
+            res.append(apply_anchor_variants(
+                st,
+                "framework.Settings.Global",
+                "/* rom_stealth_settings_global */",
+                [
+                    (
+                        "aosp13..14-Global.getStringForUser",
+                        "                return System.getStringForUser(resolver, name, userHandle);\n            }\n            return sNameValueCache.getStringForUser(resolver, name, userHandle);",
+                        "                return System.getStringForUser(resolver, name, userHandle);\n            }\n            /* rom_stealth_settings_global */\n            return android.app.StealthProfileHook.filterSettingForCallingUid(\n                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));",
+                    ),
+                    (
+                        "aosp10..12-Global.getStringForUser",
+                        "                return Secure.getStringForUser(resolver, name, userHandle);\n            }\n            return sNameValueCache.getStringForUser(resolver, name, userHandle);",
+                        "                return Secure.getStringForUser(resolver, name, userHandle);\n            }\n            /* rom_stealth_settings_global */\n            return android.app.StealthProfileHook.filterSettingForCallingUid(\n                    name, sNameValueCache.getStringForUser(resolver, name, userHandle));",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
 
-    # 7. TelephonyManager.java: IMEI, TAC, MEID, ManufacturerCode, ICCID, IMSI
+    # 7. TelephonyManager.java: IMEI, DeviceId, MEID, ICCID, IMSI, Line1Number, CellInfo
     tm = fwb / "telephony/java/android/telephony/TelephonyManager.java"
     res.append(apply_anchor_variants(
         tm,
@@ -228,6 +509,11 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 "aosp10-getImei",
                 "    public String getImei(int slotIndex) {\n        ITelephony telephony = getITelephony();",
                 "    public String getImei(int slotIndex) {\n        if (android.app.StealthProfileHook.isSpoofed()) {\n            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);\n        }\n        ITelephony telephony = getITelephony();",
+            ),
+            (
+                "aosp12..14-getImei",
+                "    public String getImei(int slotIndex) {\n        try {",
+                "    public String getImei(int slotIndex) {\n        if (android.app.StealthProfileHook.isSpoofed()) {\n            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);\n        }\n        try {",
             ),
         ],
         dry_run=dry_run,
@@ -244,6 +530,16 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 "        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());",
                 "        try {\n            String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName());\n            if (meid != null && meid.matches(\"^0+$\")) return null;\n            return meid;",
             ),
+            (
+                "aosp12..14-getMeid-zero-guard-real",
+                "        try {\n            String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(),\n                    getAttributionTag());\n            if (TextUtils.isEmpty(meid)) {",
+                "        try {\n            String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(),\n                    getAttributionTag());\n            if (meid != null && meid.matches(\"^0+$\")) return null;\n            if (TextUtils.isEmpty(meid)) {",
+            ),
+            (
+                "aosp12..14-getMeid-zero-guard",
+                "        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName(), getAttributionTag());",
+                "        try {\n            String meid = telephony.getMeidForSlot(slotIndex, getOpPackageName(), getAttributionTag());\n            if (meid != null && meid.matches(\"^0+$\")) return null;\n            return meid;",
+            ),
         ],
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
@@ -254,7 +550,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         "StealthProfileHook.shouldIsolateScans()",
         [
             (
-                "aosp10-getAllCellInfo",
+                "aosp10..14-getAllCellInfo",
                 "    public List<CellInfo> getAllCellInfo() {\n        try {",
                 "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
             ),
@@ -262,13 +558,95 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_TelephonyManager.patch",
     ))
+    if tm.is_file():
+        tm_txt = tm.read_text(encoding="utf-8", errors="ignore")
+        if "public String getDeviceId() {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getDeviceId",
+                "/* rom_stealth_tm_devid */",
+                [
+                    (
+                        "aosp10..14-getDeviceId",
+                        "    public String getDeviceId() {\n        try {\n            ITelephony telephony = getITelephony();",
+                        "    public String getDeviceId() {\n        /* rom_stealth_tm_devid */\n        if (android.app.StealthProfileHook.isSpoofed()) {\n            return android.app.StealthProfileHook.getSpoofedImei(0);\n        }\n        try {\n            ITelephony telephony = getITelephony();",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public String getDeviceId(int slotIndex) {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getDeviceIdSlot",
+                "/* rom_stealth_tm_devid_slot */",
+                [
+                    (
+                        "aosp10..14-getDeviceId-slot",
+                        "    public String getDeviceId(int slotIndex) {\n        // FIXME this assumes phoneId == slotIndex\n        try {",
+                        "    public String getDeviceId(int slotIndex) {\n        /* rom_stealth_tm_devid_slot */\n        if (android.app.StealthProfileHook.isSpoofed()) {\n            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);\n        }\n        // FIXME this assumes phoneId == slotIndex\n        try {",
+                    ),
+                    (
+                        "aosp10-caf-getDeviceId-slot",
+                        "    public String getDeviceId(int slotIndex) {\n        // FIXME this assumes phoneId == slotIndex\n        android.util.SeempLog.record_str(8, \"\"+slotIndex);",
+                        "    public String getDeviceId(int slotIndex) {\n        /* rom_stealth_tm_devid_slot */\n        if (android.app.StealthProfileHook.isSpoofed()) {\n            return android.app.StealthProfileHook.getSpoofedImei(slotIndex);\n        }\n        // FIXME this assumes phoneId == slotIndex\n        android.util.SeempLog.record_str(8, \"\"+slotIndex);",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public String getSimSerialNumber(int subId) {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getSimSerialNumber",
+                "StealthProfileHook.getSpoofedSimSerial()",
+                [
+                    (
+                        "aosp10..14-getSimSerialNumber",
+                        "    public String getSimSerialNumber(int subId) {\n        try {",
+                        "    public String getSimSerialNumber(int subId) {\n        String rsIccid = android.app.StealthProfileHook.getSpoofedSimSerial();\n        if (rsIccid != null) return rsIccid;\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public String getSubscriberId(int subId) {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getSubscriberId",
+                "StealthProfileHook.getSpoofedSubscriberId()",
+                [
+                    (
+                        "aosp10..14-getSubscriberId",
+                        "    public String getSubscriberId(int subId) {\n        try {",
+                        "    public String getSubscriberId(int subId) {\n        String rsImsi = android.app.StealthProfileHook.getSpoofedSubscriberId();\n        if (rsImsi != null) return rsImsi;\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public String getLine1Number(int subId) {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getLine1Number",
+                "StealthProfileHook.getSpoofedLine1Number()",
+                [
+                    (
+                        "aosp10..14-getLine1Number",
+                        "    public String getLine1Number(int subId) {\n        String number = null;\n        try {",
+                        "    public String getLine1Number(int subId) {\n        String rsLine1 = android.app.StealthProfileHook.getSpoofedLine1Number();\n        if (rsLine1 != null) return rsLine1;\n        String number = null;\n        try {",
+                    ),
+                    (
+                        "aosp10-caf-getLine1Number",
+                        "    public String getLine1Number(int subId) {\n        android.util.SeempLog.record_str(9, \"\"+subId);\n        String number = null;",
+                        "    public String getLine1Number(int subId) {\n        String rsLine1 = android.app.StealthProfileHook.getSpoofedLine1Number();\n        if (rsLine1 != null) return rsLine1;\n        android.util.SeempLog.record_str(9, \"\"+subId);\n        String number = null;",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
 
-    # 8. AccountManager.java
+    # 8. AccountManager.java: filter host Google/SSO accounts across all public & internal getters (A10-A14+)
     am = fwb / "core/java/android/accounts/AccountManager.java"
     res.append(apply_anchor_variants(
         am,
         "framework.AccountManager",
-        "StealthProfileHook.filterAccounts(",
+        "StealthProfileHook.filterAccounts(mService.getAccountsForPackage(",
         [
             (
                 "aosp10..14-getAccountsForPackage",
@@ -279,19 +657,97 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_AccountManager.patch",
     ))
+    if am.is_file():
+        res.append(apply_anchor_variants(
+            am,
+            "framework.AccountManager.getAccounts",
+            "/* rom_stealth_filter_accounts */",
+            [
+                (
+                    "aosp10..12-getAccounts",
+                    "return mService.getAccounts(null, mContext.getOpPackageName());",
+                    "/* rom_stealth_filter_accounts */\n            return android.app.StealthProfileHook.filterAccounts(mService.getAccounts(null, mContext.getOpPackageName()));",
+                ),
+                (
+                    "aosp13..14-getAccounts-delegate",
+                    "    public Account[] getAccounts() {\n        return getAccountsAsUser(mContext.getUserId());\n    }",
+                    "    public Account[] getAccounts() {\n        /* rom_stealth_filter_accounts */\n        return android.app.StealthProfileHook.filterAccounts(getAccountsAsUser(mContext.getUserId()));\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            am,
+            "framework.AccountManager.getAccountsAsUser",
+            "/* rom_stealth_filter_accounts_as_user */",
+            [
+                (
+                    "aosp10..12-getAccountsAsUser",
+                    "return mService.getAccountsAsUser(null, userId, mContext.getOpPackageName());",
+                    "/* rom_stealth_filter_accounts_as_user */\n            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsAsUser(null, userId, mContext.getOpPackageName()));",
+                ),
+                (
+                    "aosp13..14-getAccountsAsUser-cache",
+                    "return mAccountsForUserCache.query(userAndPackage);",
+                    "/* rom_stealth_filter_accounts_as_user */\n        return android.app.StealthProfileHook.filterAccounts(mAccountsForUserCache.query(userAndPackage));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            am,
+            "framework.AccountManager.getAccountsByTypeAsUser",
+            "/* rom_stealth_filter_accounts_by_type */",
+            [
+                (
+                    "aosp10..14-getAccountsByTypeAsUser",
+                    "return mService.getAccountsAsUser(type, userHandle.getIdentifier(),\n                    mContext.getOpPackageName());",
+                    "/* rom_stealth_filter_accounts_by_type */\n            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsAsUser(type, userHandle.getIdentifier(),\n                    mContext.getOpPackageName()));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            am,
+            "framework.AccountManager.getAccountsByTypeForPackage",
+            "/* rom_stealth_filter_accounts_by_type_pkg */",
+            [
+                (
+                    "aosp10..14-getAccountsByTypeForPackage",
+                    "return mService.getAccountsByTypeForPackage(type, packageName,\n                    mContext.getOpPackageName());",
+                    "/* rom_stealth_filter_accounts_by_type_pkg */\n            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsByTypeForPackage(type, packageName,\n                    mContext.getOpPackageName()));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
-    # 9. WifiInfo.java: per-profile isolated SSID, BSSID & MAC address
+    # 9. WifiInfo.java: per-profile isolated SSID, BSSID & MAC address (A10 frameworks/base or A11+ Mainline Wifi)
     wi = fwb / "wifi/java/android/net/wifi/WifiInfo.java"
+    wi_mainline = False
+    if not wi.is_file():
+        wi = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiInfo.java"
+        wi_mainline = True
     if wi.is_file():
+        if wi_mainline:
+            wi_ssid_call = "(String) Class.forName(\"android.app.StealthProfileHook\").getMethod(\"getSpoofedWifiSsid\").invoke(null)"
+            wi_bssid_call = "(String) Class.forName(\"android.app.StealthProfileHook\").getMethod(\"getSpoofedWifiBssid\").invoke(null)"
+            wi_mac_call = "(String) Class.forName(\"android.app.StealthProfileHook\").getMethod(\"getSpoofedWifiMac\").invoke(null)"
+            wi_ssid_blk = f"        try {{ String ss = {wi_ssid_call}; if (ss != null && mWifiSsid != null) return ss; }} catch (Throwable ignored) {{}}"
+            wi_bssid_blk = f"        try {{ String sb = {wi_bssid_call}; if (sb != null && mBSSID != null) return sb; }} catch (Throwable ignored) {{}}"
+            wi_mac_blk = f"        try {{ String sm = {wi_mac_call}; if (sm != null) return sm; }} catch (Throwable ignored) {{}}"
+        else:
+            wi_ssid_blk = "        String ss = android.app.StealthProfileHook.getSpoofedWifiSsid();\n        if (ss != null && mWifiSsid != null) return ss;"
+            wi_bssid_blk = "        String sb = android.app.StealthProfileHook.getSpoofedWifiBssid();\n        if (sb != null && mBSSID != null) return sb;"
+            wi_mac_blk = "        String sm = android.app.StealthProfileHook.getSpoofedWifiMac();\n        if (sm != null) return sm;"
         res.append(apply_anchor_variants(
             wi,
             "framework.WifiInfo.getSSID",
-            "StealthProfileHook.getSpoofedWifiSsid()",
+            "getSpoofedWifiSsid",
             [
                 (
-                    "aosp10..12-getSSID",
+                    "aosp10..14-getSSID",
                     "    public String getSSID() {\n        if (mWifiSsid != null) {",
-                    "    public String getSSID() {\n        String ss = android.app.StealthProfileHook.getSpoofedWifiSsid();\n        if (ss != null && mWifiSsid != null) return ss;\n        if (mWifiSsid != null) {",
+                    f"    public String getSSID() {{\n{wi_ssid_blk}\n        if (mWifiSsid != null) {{",
                 ),
             ],
             dry_run=dry_run,
@@ -299,12 +755,12 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             wi,
             "framework.WifiInfo.getBSSID",
-            "StealthProfileHook.getSpoofedWifiBssid()",
+            "getSpoofedWifiBssid",
             [
                 (
-                    "aosp10..12-getBSSID",
+                    "aosp10..14-getBSSID",
                     "    public String getBSSID() {\n        return mBSSID;\n    }",
-                    "    public String getBSSID() {\n        String sb = android.app.StealthProfileHook.getSpoofedWifiBssid();\n        if (sb != null && mBSSID != null) return sb;\n        return mBSSID;\n    }",
+                    f"    public String getBSSID() {{\n{wi_bssid_blk}\n        return mBSSID;\n    }}",
                 ),
             ],
             dry_run=dry_run,
@@ -312,12 +768,12 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             wi,
             "framework.WifiInfo.getMacAddress",
-            "StealthProfileHook.getSpoofedWifiMac()",
+            "getSpoofedWifiMac",
             [
                 (
-                    "aosp10..12-getMacAddress",
+                    "aosp10..14-getMacAddress",
                     "    public String getMacAddress() {\n        return mMacAddress;\n    }",
-                    "    public String getMacAddress() {\n        String sm = android.app.StealthProfileHook.getSpoofedWifiMac();\n        if (sm != null) return sm;\n        return mMacAddress;\n    }",
+                    f"    public String getMacAddress() {{\n{wi_mac_blk}\n        return mMacAddress;\n    }}",
                 ),
             ],
             dry_run=dry_run,
@@ -325,21 +781,30 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
 
     # 10. WifiManager.java: isolate nearby AP scan results for spoofed profiles
     wm = fwb / "wifi/java/android/net/wifi/WifiManager.java"
+    wm_mainline = False
+    if not wm.is_file():
+        wm = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java"
+        wm_mainline = True
     if wm.is_file():
+        wm_guard = (
+            "        try { if (Boolean.TRUE.equals(Class.forName(\"android.app.StealthProfileHook\").getMethod(\"shouldIsolateScans\").invoke(null))) { return java.util.Collections.emptyList(); } } catch (Throwable ignored) {}"
+            if wm_mainline else
+            "        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }"
+        )
         res.append(apply_anchor_variants(
             wm,
             "framework.WifiManager.getScanResults",
-            "StealthProfileHook.shouldIsolateScans()",
+            "shouldIsolateScans",
             [
                 (
                     "aosp10-getScanResults",
                     "    public List<ScanResult> getScanResults() {\n        android.util.SeempLog.record(55);",
-                    "    public List<ScanResult> getScanResults() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        android.util.SeempLog.record(55);",
+                    f"    public List<ScanResult> getScanResults() {{\n{wm_guard}\n        android.util.SeempLog.record(55);",
                 ),
                 (
-                    "aosp10-clean-getScanResults",
+                    "aosp10..14-clean-getScanResults",
                     "    public List<ScanResult> getScanResults() {\n        try {",
-                    "    public List<ScanResult> getScanResults() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
+                    f"    public List<ScanResult> getScanResults() {{\n{wm_guard}\n        try {{",
                 ),
             ],
             dry_run=dry_run,
@@ -351,12 +816,17 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             km,
             "framework.KeyguardManager.isDeviceSecure",
-            "StealthProfileHook.shouldForceDeviceSecure()",
+            "/* rom_stealth_is_device_secure */",
             [
                 (
-                    "aosp10..12-isDeviceSecure",
+                    "aosp10..13-isDeviceSecure",
                     "    public boolean isDeviceSecure() {\n        return isDeviceSecure(mContext.getUserId());\n    }",
-                    "    public boolean isDeviceSecure() {\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        return isDeviceSecure(mContext.getUserId());\n    }",
+                    "    public boolean isDeviceSecure() {\n        /* rom_stealth_is_device_secure */\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        return isDeviceSecure(mContext.getUserId());\n    }",
+                ),
+                (
+                    "aosp14+-isDeviceSecure-deviceId",
+                    "    public boolean isDeviceSecure() {\n        return isDeviceSecure(mContext.getUserId(), mContext.getDeviceId());\n    }",
+                    "    public boolean isDeviceSecure() {\n        /* rom_stealth_is_device_secure */\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        return isDeviceSecure(mContext.getUserId(), mContext.getDeviceId());\n    }",
                 ),
             ],
             dry_run=dry_run,
@@ -364,12 +834,12 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             km,
             "framework.KeyguardManager.isKeyguardSecure",
-            "StealthProfileHook.shouldForceDeviceSecure()",
+            "/* rom_stealth_is_keyguard_secure */",
             [
                 (
-                    "aosp10..12-isKeyguardSecure",
+                    "aosp10..14-isKeyguardSecure",
                     "    public boolean isKeyguardSecure() {\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());",
-                    "    public boolean isKeyguardSecure() {\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());",
+                    "    public boolean isKeyguardSecure() {\n        /* rom_stealth_is_keyguard_secure */\n        if (StealthProfileHook.shouldForceDeviceSecure()) return true;\n        try {\n            return mWM.isKeyguardSecure(mContext.getUserId());",
                 ),
             ],
             dry_run=dry_run,
@@ -399,10 +869,10 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             md_j,
             "framework.MediaDrm.java",
-            "StealthProfileHook.getSpoofedWidevineId()",
+            "native_getPropertyString(",
             [
                 (
-                    "aosp10-MediaDrm-wrappers",
+                    "aosp10..14-MediaDrm-wrappers",
                     "    public native String getPropertyString(@NonNull String propertyName);",
                     "    public String getPropertyString(@NonNull String propertyName) {\n        return android.app.StealthProfileHook.getSpoofedDrmPropertyString(propertyName, native_getPropertyString(propertyName));\n    }\n    private native String native_getPropertyString(@NonNull String propertyName);",
                 ),
@@ -415,9 +885,14 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
             "native_getPropertyByteArray(",
             [
                 (
-                    "aosp10-MediaDrm-bytes",
+                    "aosp10..14-MediaDrm-bytes",
                     "    public native byte[] getPropertyByteArray(String propertyName);",
                     "    public byte[] getPropertyByteArray(String propertyName) {\n        if (\"deviceUniqueId\".equals(propertyName)) {\n            byte[] sw = android.app.StealthProfileHook.getSpoofedWidevineId();\n            if (sw != null) return sw;\n        }\n        return native_getPropertyByteArray(propertyName);\n    }\n    private native byte[] native_getPropertyByteArray(String propertyName);",
+                ),
+                (
+                    "aosp11..14-MediaDrm-bytes-nonnull",
+                    "    public native byte[] getPropertyByteArray(@NonNull String propertyName);",
+                    "    public byte[] getPropertyByteArray(@NonNull String propertyName) {\n        if (\"deviceUniqueId\".equals(propertyName)) {\n            byte[] sw = android.app.StealthProfileHook.getSpoofedWidevineId();\n            if (sw != null) return sw;\n        }\n        return native_getPropertyByteArray(propertyName);\n    }\n    private native byte[] native_getPropertyByteArray(@NonNull String propertyName);",
                 ),
             ],
             dry_run=dry_run,
@@ -458,18 +933,441 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
             dry_run=dry_run,
         ))
 
-    # 15. ContentResolver.java: per-profile GSF android_id isolation
+    # 15. ContentResolver.java & ContentProviderClient.java: per-profile GSF android_id isolation (all overloads)
     cr = fwb / "core/java/android/content/ContentResolver.java"
     if cr.is_file():
         res.append(apply_anchor_variants(
             cr,
             "framework.ContentResolver.gsf",
-            "StealthProfileHook.maybeSpoofGsfCursor(",
+            "StealthProfileHook.maybeSpoofGsfCursor(uri, selectionArgs)",
             [
                 (
-                    "aosp10-query-cancellation",
+                    "aosp10..14-query-cancellation",
                     "    public final @Nullable Cursor query(@RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable String selection,\n            @Nullable String[] selectionArgs, @Nullable String sortOrder,\n            @Nullable CancellationSignal cancellationSignal) {\n        Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);",
                     "    public final @Nullable Cursor query(@RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable String selection,\n            @Nullable String[] selectionArgs, @Nullable String sortOrder,\n            @Nullable CancellationSignal cancellationSignal) {\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, selectionArgs);\n        if (stealthGsf != null) return stealthGsf;\n        Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            cr,
+            "framework.ContentResolver.gsf_bundle",
+            "StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs)",
+            [
+                (
+                    "aosp10..11-query-bundle",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        Preconditions.checkNotNull(uri, \"uri\");",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        Preconditions.checkNotNull(uri, \"uri\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+                (
+                    "aosp10-caf-query-bundle",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        android.util.SeempLog.record_uri(13, uri);\n        Preconditions.checkNotNull(uri, \"uri\");",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        android.util.SeempLog.record_uri(13, uri);\n        Preconditions.checkNotNull(uri, \"uri\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+                (
+                    "aosp12..14-query-bundle",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        Objects.requireNonNull(uri, \"uri\");",
+                    "    public final @Nullable Cursor query(final @RequiresPermission.Read @NonNull Uri uri,\n            @Nullable String[] projection, @Nullable Bundle queryArgs,\n            @Nullable CancellationSignal cancellationSignal) {\n        Objects.requireNonNull(uri, \"uri\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    cpc = fwb / "core/java/android/content/ContentProviderClient.java"
+    if cpc.is_file():
+        res.append(apply_anchor_variants(
+            cpc,
+            "framework.ContentProviderClient.gsf",
+            "StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs)",
+            [
+                (
+                    "aosp10..11-cpc-query-bundle",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Preconditions.checkNotNull(uri, \"url\");",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Preconditions.checkNotNull(uri, \"url\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+                (
+                    "aosp12..14-cpc-query-bundle",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Objects.requireNonNull(uri, \"url\");",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Objects.requireNonNull(uri, \"url\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+                (
+                    "aosp14+-cpc-query-bundle-uri",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Objects.requireNonNull(uri, \"uri\");",
+                    "    public @Nullable Cursor query(@NonNull Uri uri, @Nullable String[] projection,\n            Bundle queryArgs, @Nullable CancellationSignal cancellationSignal)\n                    throws RemoteException {\n        Objects.requireNonNull(uri, \"uri\");\n        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 15b. BinderProxy.java & Binder.java: per-profile GAID, App Set ID & organic Install Referrer isolation
+    bp = fwb / "core/java/android/os/BinderProxy.java"
+    if bp.is_file():
+        res.append(apply_anchor_variants(
+            bp,
+            "framework.BinderProxy.gms_ids",
+            "StealthProfileHook.maybeHandleBinderProxyTransact(",
+            [
+                (
+                    "aosp10..14-BinderProxy.transact",
+                    "    public boolean transact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {\n        Binder.checkParcel(this, code, data, \"Unreasonably large binder buffer\");",
+                    "    public boolean transact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {\n        Binder.checkParcel(this, code, data, \"Unreasonably large binder buffer\");\n        if (android.app.StealthProfileHook.maybeHandleBinderProxyTransact(this, code, data, reply, flags)) {\n            return true;\n        }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    bi = fwb / "core/java/android/os/Binder.java"
+    if bi.is_file():
+        bi_txt = bi.read_text(encoding="utf-8", errors="ignore")
+        marker_bi = "StealthProfileHook.maybeBuildIncomingBinderData("
+        old_call = "res = onTransact(code, data, reply, flags);"
+        new_call = (
+            "Parcel rsInData = android.app.StealthProfileHook.maybeBuildIncomingBinderData(this, code, data);\n"
+            "            if (rsInData != null) {\n"
+            "                try {\n"
+            "                    res = onTransact(code, rsInData, reply, flags);\n"
+            "                } finally {\n"
+            "                    rsInData.recycle();\n"
+            "                }\n"
+            "            } else {\n"
+            "                res = onTransact(code, data, reply, flags);\n"
+            "            }"
+        )
+        if marker_bi in bi_txt:
+            res.append(PatchResult("framework.Binder.appset_cb", str(bi), "ALREADY", f"Marker '{marker_bi}' present"))
+        elif old_call in bi_txt:
+            if dry_run:
+                res.append(PatchResult("framework.Binder.appset_cb", str(bi), "DRY_RUN", f"Would patch {bi_txt.count(old_call)} onTransact call site(s)"))
+            else:
+                from tools_common import ensure_unix_write
+                ensure_unix_write(bi, bi_txt.replace(old_call, new_call))
+                res.append(PatchResult("framework.Binder.appset_cb", str(bi), "APPLIED", f"Patched {bi_txt.count(old_call)} onTransact call site(s)"))
+        else:
+            res.append(PatchResult("framework.Binder.appset_cb", str(bi), "NEEDS_PORT", "No exact onTransact anchor matched"))
+
+    # 16. Location.java: sanitize mock-location flags, parcel deserialization, and extras (A10-11 location/java & A12-14+ core/java)
+    loc = fwb / "core/java/android/location/Location.java"
+    if not loc.is_file():
+        loc = fwb / "location/java/android/location/Location.java"
+    if loc.is_file():
+        res.append(apply_anchor_variants(
+            loc,
+            "framework.Location.isMock",
+            "StealthProfileHook.shouldHideMockLocation()",
+            [
+                (
+                    "aosp12..14-isMock-provider-mask",
+                    "    public boolean isMock() {\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                ),
+                (
+                    "aosp12..14-isMock",
+                    "    public boolean isMock() {\n        return (mFieldsMask & HAS_MOCK_MASK) != 0;\n    }",
+                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_MASK) != 0;\n    }",
+                ),
+                (
+                    "aosp10..11-isFromMockProvider",
+                    "    public boolean isFromMockProvider() {\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                    "    public boolean isFromMockProvider() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            loc,
+            "framework.Location.setMock",
+            "/* rom_stealth_clear_mock_set */",
+            [
+                (
+                    "aosp12..14-setMock-provider-mask",
+                    "    public void setMock(boolean mock) {\n        if (mock) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldHideMockLocation()) mock = false;\n        if (mock) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                ),
+                (
+                    "aosp12..14-setMock",
+                    "    public void setMock(boolean mock) {\n        setFlag(HAS_MOCK_MASK, mock);\n    }",
+                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldHideMockLocation()) mock = false;\n        setFlag(HAS_MOCK_MASK, mock);\n    }",
+                ),
+                (
+                    "aosp10..11-setIsFromMockProvider",
+                    "    public void setIsFromMockProvider(boolean isFromMockProvider) {\n        if (isFromMockProvider) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                    "    public void setIsFromMockProvider(boolean isFromMockProvider) {\n        /* rom_stealth_clear_mock_set */\n        if (isFromMockProvider && android.app.StealthProfileHook.shouldHideMockLocation()) {\n            isFromMockProvider = false;\n        }\n        if (isFromMockProvider) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            loc,
+            "framework.Location.getExtras",
+            "StealthProfileHook.sanitizeLocationExtras(",
+            [
+                (
+                    "aosp12..14-getExtras-nullable",
+                    "    public @Nullable Bundle getExtras() {\n        return mExtras;\n    }",
+                    "    public @Nullable Bundle getExtras() {\n        return android.app.StealthProfileHook.sanitizeLocationExtras(mExtras);\n    }",
+                ),
+                (
+                    "aosp10..14-getExtras",
+                    "    public Bundle getExtras() {\n        return mExtras;\n    }",
+                    "    public Bundle getExtras() {\n        return android.app.StealthProfileHook.sanitizeLocationExtras(mExtras);\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        loc_txt = loc.read_text(encoding="utf-8", errors="ignore")
+        use_a12_mock_api = "void setMock(" in loc_txt
+        clear_mock_call = "l.setMock(false);" if use_a12_mock_api else "l.setIsFromMockProvider(false);"
+        res.append(apply_anchor_variants(
+            loc,
+            "framework.Location.parcel",
+            "/* rom_stealth_parcel_mock_clean */",
+            [
+                (
+                    "aosp10..14-createFromParcel",
+                    "            l.mExtras = Bundle.setDefusable(in.readBundle(), true);\n            return l;",
+                    f"            l.mExtras = Bundle.setDefusable(in.readBundle(), true);\n"
+                    f"            /* rom_stealth_parcel_mock_clean */\n"
+                    f"            if (android.app.StealthProfileHook.shouldHideMockLocation()) {{\n"
+                    f"                {clear_mock_call}\n"
+                    f"                l.mExtras = android.app.StealthProfileHook.sanitizeLocationExtras(l.mExtras);\n"
+                    f"            }}\n"
+                    f"            long rsOffNs = android.app.StealthProfileHook.getUptimeOffsetNanos();\n"
+                    f"            if (rsOffNs > 0L) {{\n"
+                    f"                long rsNowNs = android.os.SystemClock.elapsedRealtimeNanos();\n"
+                    f"                long rsLocNs = l.getElapsedRealtimeNanos();\n"
+                    f"                if (rsLocNs == 0L) {{\n"
+                    f"                    l.setElapsedRealtimeNanos(rsNowNs);\n"
+                    f"                }} else if (rsLocNs <= rsNowNs - rsOffNs + 5_000_000_000L) {{\n"
+                    f"                    l.setElapsedRealtimeNanos(rsLocNs + rsOffNs);\n"
+                    f"                }}\n"
+                    f"            }} else if (android.app.StealthProfileHook.shouldHideMockLocation() && l.getElapsedRealtimeNanos() == 0L) {{\n"
+                    f"                l.setElapsedRealtimeNanos(android.os.SystemClock.elapsedRealtimeNanos());\n"
+                    f"            }}\n"
+                    f"            return l;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 17. core/jni/android_os_SystemClock.cpp: align @CriticalNative elapsedRealtime/elapsedRealtimeNanos with UPTIME_OFF
+    sc_cpp = fwb / "core/jni/android_os_SystemClock.cpp"
+    if sc_cpp.is_file():
+        res.append(apply_anchor_variants(
+            sc_cpp,
+            "framework.SystemClock.jni.includes",
+            "#include <sys/syscall.h>",
+            [
+                (
+                    "aosp10..14-after-string-h",
+                    "#include <string.h>",
+                    "#include <string.h>\n#include <stdint.h>\n#include <atomic>\n#include <sys/syscall.h>\n#include <time.h>\n#include <unistd.h>",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        sc_helpers = """static std::atomic<uint64_t> g_rs_clock_key{0};
+static std::atomic<int64_t> g_rs_uptime_off_sec{0};
+
+static int64_t rom_stealth_get_uptime_off_sec()
+{
+    uint32_t uid = static_cast<uint32_t>(getuid());
+    if ((uid % 100000U) < 10000U) {
+        return 0;
+    }
+    uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(getpid())) << 32) | uid;
+    if (g_rs_clock_key.load(std::memory_order_acquire) == key) {
+        return g_rs_uptime_off_sec.load(std::memory_order_relaxed);
+    }
+    uint64_t off = 0;
+    long r = syscall(__NR_prctl, static_cast<uintptr_t>(0x53544C52U),
+                     reinterpret_cast<uintptr_t>(&off),
+                     static_cast<uintptr_t>(0), static_cast<uintptr_t>(0),
+                     static_cast<uintptr_t>(0));
+    int64_t val = (r == 0 && off < 315360000ULL) ? static_cast<int64_t>(off) : 0;
+    g_rs_uptime_off_sec.store(val, std::memory_order_relaxed);
+    g_rs_clock_key.store(key, std::memory_order_release);
+    return val;
+}
+
+static jlong android_os_SystemClock_elapsedRealtime()
+{
+    int64_t off = rom_stealth_get_uptime_off_sec();
+    if (off <= 0) {
+        return elapsedRealtime();
+    }
+    struct timespec ts;
+    if (syscall(__NR_clock_gettime, CLOCK_BOOTTIME, &ts) == 0) {
+        return (static_cast<int64_t>(ts.tv_sec) + off) * 1000LL + (ts.tv_nsec / 1000000LL);
+    }
+    return elapsedRealtime() + off * 1000LL;
+}
+
+static jlong android_os_SystemClock_elapsedRealtimeNanos()
+{
+    int64_t off = rom_stealth_get_uptime_off_sec();
+    if (off <= 0) {
+        return elapsedRealtimeNano();
+    }
+    struct timespec ts;
+    if (syscall(__NR_clock_gettime, CLOCK_BOOTTIME, &ts) == 0) {
+        return (static_cast<int64_t>(ts.tv_sec) + off) * 1000000000LL + ts.tv_nsec;
+    }
+    return elapsedRealtimeNano() + off * 1000000000LL;
+}
+
+/*
+ * JNI registration.
+ */
+static const JNINativeMethod gMethods[] = {"""
+        res.append(apply_anchor_variants(
+            sc_cpp,
+            "framework.SystemClock.jni.helpers",
+            "rom_stealth_get_uptime_off_sec",
+            [
+                (
+                    "aosp10..14-before-gMethods",
+                    "/*\n * JNI registration.\n */\nstatic const JNINativeMethod gMethods[] = {",
+                    sc_helpers,
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            sc_cpp,
+            "framework.SystemClock.jni.table",
+            "(void*) android_os_SystemClock_elapsedRealtimeNanos",
+            [
+                (
+                    "aosp10..14-gMethods-elapsed",
+                    '    { "elapsedRealtime", "()J", (void*) elapsedRealtime },\n    { "elapsedRealtimeNanos", "()J", (void*) elapsedRealtimeNano },',
+                    '    { "elapsedRealtime", "()J", (void*) android_os_SystemClock_elapsedRealtime },\n    { "elapsedRealtimeNanos", "()J", (void*) android_os_SystemClock_elapsedRealtimeNanos },',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 18. AlarmManager.java: compensate ELAPSED_REALTIME alarm triggers by -UPTIME_OFF so alarms fire on real schedule
+    alm = fwb / "apex/jobscheduler/framework/java/android/app/AlarmManager.java"
+    if not alm.is_file():
+        alm = fwb / "core/java/android/app/AlarmManager.java"
+    if alm.is_file():
+        alm_shift = (
+            "        /* rom_stealth_alarm_boottime */\n"
+            "        if (type == ELAPSED_REALTIME || type == ELAPSED_REALTIME_WAKEUP) {\n"
+            "            long rsUpOffMs = android.app.StealthProfileHook.getUptimeOffsetMs();\n"
+            "            if (rsUpOffMs > 0L) {\n"
+            "                triggerAtMillis = Math.max(0L, triggerAtMillis - rsUpOffMs);\n"
+            "            }\n"
+            "        }"
+        )
+        res.append(apply_anchor_variants(
+            alm,
+            "framework.AlarmManager.setImpl",
+            "/* rom_stealth_alarm_boottime */",
+            [
+                (
+                    "aosp10..11-setImpl",
+                    "    private void setImpl(@AlarmType int type, long triggerAtMillis, long windowMillis,\n            long intervalMillis, int flags, PendingIntent operation, final OnAlarmListener listener,\n            String listenerTag, Handler targetHandler, WorkSource workSource,\n            AlarmClockInfo alarmClock) {\n        if (triggerAtMillis < 0) {",
+                    "    private void setImpl(@AlarmType int type, long triggerAtMillis, long windowMillis,\n            long intervalMillis, int flags, PendingIntent operation, final OnAlarmListener listener,\n            String listenerTag, Handler targetHandler, WorkSource workSource,\n            AlarmClockInfo alarmClock) {\n" + alm_shift + "\n        if (triggerAtMillis < 0) {",
+                ),
+                (
+                    "aosp12..14-setImpl",
+                    "    private void setImpl(@AlarmType int type, long triggerAtMillis, long windowMillis,\n            long intervalMillis, int flags, PendingIntent operation, final OnAlarmListener listener,\n            String listenerTag, Handler targetHandler, WorkSource workSource,\n            AlarmClockInfo alarmClock) {\n        final Handler handlerToUse = (targetHandler != null) ? targetHandler",
+                    "    private void setImpl(@AlarmType int type, long triggerAtMillis, long windowMillis,\n            long intervalMillis, int flags, PendingIntent operation, final OnAlarmListener listener,\n            String listenerTag, Handler targetHandler, WorkSource workSource,\n            AlarmClockInfo alarmClock) {\n" + alm_shift + "\n        final Handler handlerToUse = (targetHandler != null) ? targetHandler",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 19. BluetoothAdapter.java: isolate BT MAC, device name & bonded devices (A10-12 core/java & A13-14+ Mainline APEX)
+    bt = env.aosp_root / "packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothAdapter.java"
+    bt_mainline = True
+    if not bt.is_file():
+        bt = fwb / "core/java/android/bluetooth/BluetoothAdapter.java"
+        bt_mainline = False
+    if bt.is_file():
+        if bt_mainline:
+            bt_addr_blk = "        /* rom_stealth_bt_addr */\n        try { String rsBt = (String) Class.forName(\"android.app.StealthProfileHook\").getMethod(\"getSpoofedBtAddress\").invoke(null); if (rsBt != null) return rsBt; } catch (Throwable ignored) {}"
+            bt_name_blk = "        /* rom_stealth_bt_name */\n        try { String rsBn = (String) Class.forName(\"android.app.StealthProfileHook\").getMethod(\"getSpoofedBtName\").invoke(null); if (rsBn != null) return rsBn; } catch (Throwable ignored) {}"
+            bt_bond_blk = "        /* rom_stealth_bt_bonded */\n        try { if (Boolean.TRUE.equals(Class.forName(\"android.app.StealthProfileHook\").getMethod(\"shouldIsolateBluetooth\").invoke(null))) return java.util.Collections.emptySet(); } catch (Throwable ignored) {}"
+        else:
+            bt_addr_blk = "        /* rom_stealth_bt_addr */\n        String rsBt = android.app.StealthProfileHook.getSpoofedBtAddress();\n        if (rsBt != null) return rsBt;"
+            bt_name_blk = "        /* rom_stealth_bt_name */\n        String rsBn = android.app.StealthProfileHook.getSpoofedBtName();\n        if (rsBn != null) return rsBn;"
+            bt_bond_blk = "        /* rom_stealth_bt_bonded */\n        if (android.app.StealthProfileHook.shouldIsolateBluetooth()) return java.util.Collections.emptySet();"
+        res.append(apply_anchor_variants(
+            bt,
+            "framework.BluetoothAdapter.getAddress",
+            "/* rom_stealth_bt_addr */",
+            [
+                (
+                    "aosp10..14-getAddress",
+                    "    public String getAddress() {\n        try {",
+                    f"    public String getAddress() {{\n{bt_addr_blk}\n        try {{",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            bt,
+            "framework.BluetoothAdapter.getName",
+            "/* rom_stealth_bt_name */",
+            [
+                (
+                    "aosp10..14-getName",
+                    "    public String getName() {\n        try {",
+                    f"    public String getName() {{\n{bt_name_blk}\n        try {{",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            bt,
+            "framework.BluetoothAdapter.getBondedDevices",
+            "/* rom_stealth_bt_bonded */",
+            [
+                (
+                    "aosp10..14-getBondedDevices",
+                    "    public Set<BluetoothDevice> getBondedDevices() {\n        if (getState() != STATE_ON) {",
+                    f"    public Set<BluetoothDevice> getBondedDevices() {{\n{bt_bond_blk}\n        if (getState() != STATE_ON) {{",
+                ),
+                (
+                    "aosp10-caf-getBondedDevices",
+                    "    public Set<BluetoothDevice> getBondedDevices() {\n        android.util.SeempLog.record(61);\n        if (getState() != STATE_ON) {",
+                    f"    public Set<BluetoothDevice> getBondedDevices() {{\n{bt_bond_blk}\n        android.util.SeempLog.record(61);\n        if (getState() != STATE_ON) {{",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 20. Auto-clean legacy Android 10/11 SafetyNet GMS key attestation blocks (-100)
+    res.extend(_clean_legacy_gms_attestation_blocks(env, dry_run=dry_run))
+
+    # 21. DisplayManager.java: hide TYPE_VIRTUAL / TYPE_OVERLAY / TYPE_WIFI non-default displays from enrolled apps
+    dm = fwb / "core/java/android/hardware/display/DisplayManager.java"
+    if dm.is_file():
+        dm_filter = (
+            "                /* rom_stealth_hide_virtual_displays */\n"
+            "                if (android.app.StealthProfileHook.isEnrolled() && mTempDisplays.size() > 0) {\n"
+            "                    for (int idx = mTempDisplays.size() - 1; idx >= 0; idx--) {\n"
+            "                        Display d = mTempDisplays.get(idx);\n"
+            "                        if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) {\n"
+            "                            int t = d.getType();\n"
+            "                            if (t == Display.TYPE_VIRTUAL || t == Display.TYPE_OVERLAY || t == Display.TYPE_WIFI) {\n"
+            "                                mTempDisplays.remove(idx);\n"
+            "                            }\n"
+            "                        }\n"
+            "                    }\n"
+            "                }"
+        )
+        res.append(apply_anchor_variants(
+            dm,
+            "framework.DisplayManager.hide_virtual",
+            "/* rom_stealth_hide_virtual_displays */",
+            [
+                (
+                    "aosp10..14-getDisplays-category",
+                    "                return mTempDisplays.toArray(new Display[mTempDisplays.size()]);",
+                    dm_filter + "\n                return mTempDisplays.toArray(new Display[mTempDisplays.size()]);",
                 ),
             ],
             dry_run=dry_run,
@@ -480,10 +1378,26 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
 
 def audit_framework(env: AospEnvironment) -> List[PatchResult]:
     fwb = env.aosp_root / "frameworks/base"
-    return [
+    wi = fwb / "wifi/java/android/net/wifi/WifiInfo.java"
+    if not wi.is_file():
+        wi = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiInfo.java"
+    wm = fwb / "wifi/java/android/net/wifi/WifiManager.java"
+    if not wm.is_file():
+        wm = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java"
+    res = [
         audit_marker(fwb / "core/java/android/os/RomStealth.java", "framework.RomStealth", "KEY_HIDE_DEV_APPS"),
+        audit_marker(fwb / "core/java/android/os/RomStealth.java", "framework.RomStealth.mock", "KEY_HIDE_MOCK_LOCATION"),
+        audit_marker(fwb / "core/java/android/os/RomStealth.java", "framework.RomStealth.iso_storage", "KEY_ISO_STORAGE_APPS"),
+        audit_marker(fwb / "core/java/android/os/RomStealth.java", "framework.RomStealth.strict_applist", "KEY_STRICT_APPLIST_APPS"),
         audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook", "buildOemPlatformSignature"),
+        audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook.mock", "shouldHideMockLocation"),
+        audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook.iso_storage", "sIsolateStorage"),
+        audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook.wave1", "getSpoofedBtAddress"),
+        audit_marker(fwb / "core/java/android/app/StealthProfileHook.java", "framework.StealthProfileHook.gms_guard", "isProtectedGoogleSystemPkg"),
         audit_marker(fwb / "core/java/android/app/ActivityThread.java", "framework.ActivityThread", "StealthProfileHook.applyForPackage"),
+        audit_marker(fwb / "core/java/android/app/ActivityThread.java", "framework.ActivityThread.AndroidOs.access", "rom_stealth_os_access"),
+        audit_marker(fwb / "core/java/android/app/ActivityThread.java", "framework.ActivityThread.AndroidOs.open", "rom_stealth_os_open"),
+        audit_marker(fwb / "core/java/android/app/ActivityThread.java", "framework.ActivityThread.AndroidOs.stat", "rom_stealth_os_stat"),
         audit_marker(fwb / "core/java/android/app/ApplicationPackageManager.java", "framework.APM", "StealthProfileHook.filterPackageInfo"),
         audit_marker(fwb / "core/java/android/app/ApplicationPackageManager.java", "framework.APM.getInstallerPackageName", "getSpoofedInstallerPackageName"),
         audit_marker(fwb / "core/java/android/os/Build.java", "framework.Build", "getSpoofedSerial"),
@@ -494,8 +1408,8 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getMeid", 'meid.matches("^0+$")'),
         audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getAllCellInfo", "shouldIsolateScans"),
         audit_marker(fwb / "core/java/android/accounts/AccountManager.java", "framework.AccountManager", "filterAccounts"),
-        audit_marker(fwb / "wifi/java/android/net/wifi/WifiInfo.java", "framework.WifiInfo", "getSpoofedWifiSsid"),
-        audit_marker(fwb / "wifi/java/android/net/wifi/WifiManager.java", "framework.WifiManager", "shouldIsolateScans"),
+        audit_marker(wi, "framework.WifiInfo", "getSpoofedWifiSsid"),
+        audit_marker(wm, "framework.WifiManager", "shouldIsolateScans"),
         audit_marker(fwb / "core/java/android/app/KeyguardManager.java", "framework.KeyguardManager", "shouldForceDeviceSecure"),
         audit_marker(fwb / "core/java/android/hardware/Sensor.java", "framework.Sensor", "getSpoofedSensorVendor"),
         audit_marker(fwb / "media/java/android/media/MediaDrm.java", "framework.MediaDrm.java", "getSpoofedWidevineId"),
@@ -503,3 +1417,61 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "core/java/android/os/Debug.java", "framework.Debug", "StealthProfileHook.isEnrolled()"),
         audit_marker(fwb / "core/java/android/content/ContentResolver.java", "framework.ContentResolver.gsf", "maybeSpoofGsfCursor"),
     ]
+    cpc = fwb / "core/java/android/content/ContentProviderClient.java"
+    if cpc.is_file():
+        res.append(audit_marker(cpc, "framework.ContentProviderClient.gsf", "maybeSpoofGsfCursor"))
+    bp = fwb / "core/java/android/os/BinderProxy.java"
+    if bp.is_file():
+        res.append(audit_marker(bp, "framework.BinderProxy.gms_ids", "maybeHandleBinderProxyTransact"))
+    bi = fwb / "core/java/android/os/Binder.java"
+    if bi.is_file():
+        res.append(audit_marker(bi, "framework.Binder.appset_cb", "maybeBuildIncomingBinderData"))
+    loc = fwb / "core/java/android/location/Location.java"
+    if not loc.is_file():
+        loc = fwb / "location/java/android/location/Location.java"
+    if loc.is_file():
+        res.append(audit_marker(loc, "framework.Location.isMock", "StealthProfileHook.shouldHideMockLocation()"))
+        res.append(audit_marker(loc, "framework.Location.getExtras", "sanitizeLocationExtras"))
+    sc_cpp = fwb / "core/jni/android_os_SystemClock.cpp"
+    if sc_cpp.is_file():
+        res.append(audit_marker(sc_cpp, "framework.SystemClock.jni", "(void*) android_os_SystemClock_elapsedRealtimeNanos"))
+    alm = fwb / "apex/jobscheduler/framework/java/android/app/AlarmManager.java"
+    if not alm.is_file():
+        alm = fwb / "core/java/android/app/AlarmManager.java"
+    if alm.is_file():
+        res.append(audit_marker(alm, "framework.AlarmManager.setImpl", "rom_stealth_alarm_boottime"))
+    bt = env.aosp_root / "packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothAdapter.java"
+    if not bt.is_file():
+        bt = fwb / "core/java/android/bluetooth/BluetoothAdapter.java"
+    if bt.is_file():
+        res.append(audit_marker(bt, "framework.BluetoothAdapter.getAddress", "rom_stealth_bt_addr"))
+        res.append(audit_marker(bt, "framework.BluetoothAdapter.getName", "rom_stealth_bt_name"))
+        res.append(audit_marker(bt, "framework.BluetoothAdapter.getBondedDevices", "rom_stealth_bt_bonded"))
+    dm = fwb / "core/java/android/hardware/display/DisplayManager.java"
+    if dm.is_file():
+        res.append(audit_marker(dm, "framework.DisplayManager.hide_virtual", "rom_stealth_hide_virtual_displays"))
+
+    ks_java = fwb / "keystore/java/android/security/KeyStore.java"
+    if ks_java.is_file():
+        txt = ks_java.read_text(encoding="utf-8", errors="ignore")
+        if _RX_JAVA_GMS_ATTEST_BLOCK.search(txt):
+            res.append(PatchResult("framework.KeyStore.no_gms_attest_block", str(ks_java), "FAIL", "Hardcoded GMS attestKey() -100 block still present"))
+        else:
+            res.append(PatchResult("framework.KeyStore.no_gms_attest_block", str(ks_java), "OK", "No hardcoded GMS attestKey() block"))
+
+    ks_aaid = env.aosp_root / "system/security/keystore/keystore_attestation_id.cpp"
+    if ks_aaid.is_file():
+        txt = ks_aaid.read_text(encoding="utf-8", errors="ignore")
+        if _RX_CPP_AAID_GMS_BLOCK.search(txt):
+            res.append(PatchResult("keystore.aaid.no_gms_attest_block", str(ks_aaid), "FAIL", "Hardcoded GMS KM_ERROR_UNIMPLEMENTED block still present"))
+        else:
+            res.append(PatchResult("keystore.aaid.no_gms_attest_block", str(ks_aaid), "OK", "No hardcoded GMS keystore block"))
+
+    ks_svc = env.aosp_root / "system/security/keystore/key_store_service.cpp"
+    if ks_svc.is_file():
+        txt = ks_svc.read_text(encoding="utf-8", errors="ignore")
+        if _RX_CPP_KSS_UNIMPL_WRAPPER.search(txt):
+            res.append(PatchResult("keystore.service.no_gms_attest_block", str(ks_svc), "FAIL", "Legacy KM_ERROR_UNIMPLEMENTED wrapper still present"))
+        else:
+            res.append(PatchResult("keystore.service.no_gms_attest_block", str(ks_svc), "OK", "Clean stock attestation_id error handling"))
+    return res

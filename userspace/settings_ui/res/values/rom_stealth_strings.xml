@@ -10,6 +10,10 @@
     <string name="rom_stealth_cat_guards">Per-App Stealth Guards</string>
     <string name="rom_stealth_hide_dev_title">Hide Developer Options &amp; ADB</string>
     <string name="rom_stealth_hide_dev_summary">Hide ADB, USB debugging, Developer Options &amp; mock location per app</string>
+    <string name="rom_stealth_hide_mock_global_title">Hide Mock Location (System-Wide)</string>
+    <string name="rom_stealth_hide_mock_global_summary">Strip mock flags, normalize GPS provider properties, and hide mock apps across LocationManager &amp; GMS FusedLocation</string>
+    <string name="rom_stealth_hide_mock_apps_title">Hide Mock Location (Per-App)</string>
+    <string name="rom_stealth_hide_mock_apps_summary">Hide mock location flags, AppOps, and ACCESS_MOCK_LOCATION apps for selected targets</string>
     <string name="rom_stealth_hide_applist_title">Hide App List (Target apps)</string>
     <string name="rom_stealth_hide_applist_summary">Hide root, stealth, modding, and custom-ROM packages from selected apps</string>
     <string name="rom_stealth_hidden_pkgs_title">Extra Hidden Packages</string>

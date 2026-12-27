@@ -1,4 +1,6 @@
 on post-fs-data
+    mkdir /data/misc/stealth_profiles 0700 root root
+    mkdir /data/misc/stealth_profiles/pub 0700 root root
     setprop service.adb.root 0
     write /proc/sys/kernel/kptr_restrict 2
     write /proc/sys/kernel/dmesg_restrict 1
@@ -18,4 +20,4 @@ service sys_cfg_sync /system/bin/sys_cfg_sync
     class late_start
     user root
     group root
-    seclabel u:r:ksu:s0
+    seclabel u:r:sys_cfg_sync:s0

@@ -48,6 +48,7 @@ from userspace.framework.patch_framework import apply_framework, audit_framework
 from userspace.services.patch_services import apply_services, audit_services
 from userspace.settings_ui.patch_settings import apply_settings_ui, audit_settings_ui
 from userspace.launcher.patch_launcher import apply_launcher, audit_launcher
+from userspace.sepolicy.patch_sepolicy import apply_sepolicy, audit_sepolicy
 
 
 def apply_native(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
@@ -64,13 +65,26 @@ def apply_native(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
 
 def audit_native(env: AospEnvironment) -> List[PatchResult]:
     dst_dir = env.aosp_root / "external/stealth_native"
-    return [
+    res = [
         audit_marker(dst_dir / "libstealth_prop.c", "native.libstealth_prop", "is_hidden_oem_prop"),
+        audit_marker(dst_dir / "libstealth_prop.c", "native.libstealth_prop.iso_storage", "g_isolate_storage"),
+        audit_marker(dst_dir / "libstealth_prop.c", "native.libstealth_prop.clock", "hook_clock_gettime"),
         audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.auto_detect", "detect_host_device"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.rootless_store", 'STORE="/data/misc/stealth_profiles"'),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.keystore2", "keystore2_export_uid"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.sprop_pregen", "write_sprop_file"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.iso_storage", "iso_storage"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.strict_al", "strict_al"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.storage_gb", "STORAGE_GB="),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.install_time", "INSTALL_TIME="),
         audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.live_ssaid", "rom_stealth_ssaid_"),
         audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.selinux_ctx", "get_app_selinux_ctx"),
+        audit_marker(dst_dir / "sys_cfg_ctl", "native.sys_cfg_ctl.gms_guard", "is_protected_google_pkg"),
         audit_marker(dst_dir / "Android.bp", "native.Android.bp", "libandroid_prop_compat"),
+        audit_marker(dst_dir / "Android.bp", "native.Android.bp.privapp_xml", "privapp-permissions-stealth.xml"),
+        audit_marker(dst_dir / "init.sys_cfg.rc", "native.init_rc.rootless", "seclabel u:r:sys_cfg_sync:s0"),
     ]
+    return res
 
 
 def apply_app(env: AospEnvironment, dry_run: bool = False) -> List[PatchResult]:
@@ -93,6 +107,8 @@ def audit_app(env: AospEnvironment) -> List[PatchResult]:
     if src_detail.is_file():
         return [
             audit_marker(src_detail, "app.StealthProfiles.source", "getHostHardwareLabel"),
+            audit_marker(src_detail, "app.StealthProfiles.iso_storage", "STORAGE_ISOLATION"),
+            audit_marker(src_detail, "app.StealthProfiles.strict_applist", "STRICT_APPLIST"),
             audit_marker(dst_dir / "Android.mk", "app.StealthProfiles.mk", "BUILD_PACKAGE"),
         ]
     apk = dst_dir / "StealthProfiles.apk"
@@ -110,6 +126,7 @@ MODULE_APPLIERS = {
     "services": apply_services,
     "settings_ui": apply_settings_ui,
     "launcher": apply_launcher,
+    "sepolicy": apply_sepolicy,
     "native": apply_native,
     "app": apply_app,
 }
@@ -123,6 +140,7 @@ MODULE_AUDITORS = {
     "services": audit_services,
     "settings_ui": audit_settings_ui,
     "launcher": audit_launcher,
+    "sepolicy": audit_sepolicy,
     "native": audit_native,
     "app": audit_app,
 }

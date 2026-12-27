@@ -3,7 +3,7 @@ cc_library_shared {
     srcs: ["libstealth_prop.c"],
     shared_libs: ["liblog", "libdl"],
     cflags: ["-O2", "-Wall", "-Wno-unused-parameter", "-Wno-unused-function", "-Wno-sign-compare"],
-    compile_multilib: "64",
+    compile_multilib: "both",
 }
 
 sh_binary {
@@ -15,6 +15,12 @@ sh_binary {
     name: "sys_cfg_sync",
     src: "sys_cfg_sync",
     init_rc: ["init.sys_cfg.rc"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-stealth.xml",
+    src: "privapp-permissions-stealth.xml",
+    sub_dir: "permissions",
 }
 
 prebuilt_etc {

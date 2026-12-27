@@ -8,21 +8,83 @@
 # 3. Internal (/data/data, /data/user_de/0, /sdcard/Android/data): Non-destructive atomic swap preserving every profile.
 # 4. Kernel + Native: Syncs /proc/stealth_uid_map (soc_serial, boot_id, uptime, ram, cpu_hw) & .conf for libandroid_prop_compat.so.
 
-STORE="/data/adb/stealth_profiles"
-PUB="/data/adb/stealth_profiles/pub"
+STORE="/data/misc/stealth_profiles"
+PUB="/data/misc/stealth_profiles/pub"
+LEGACY_STORE="/data/adb/stealth_profiles"
 KERNEL_MAP="/proc/stealth_uid_map"
 KEYSTORE_DIR="/data/misc/keystore/user_0"
+KEYSTORE2_DB="/data/misc/keystore/persistent.sqlite"
 SSAID_XML="/data/system/users/0/settings_ssaid.xml"
 DEVICES_DB="/system/etc/stealth_devices.db"
 
 BACKUP_ROOT="/sdcard/StealthBackups"
 HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .face .mixplorer .utdid* .umeng* .cuid* .turing* .push_deviceid"
 
-mkdir -p "$STORE" "$PUB"
-chmod 700 "$STORE" "$PUB" 2>/dev/null
+# Seamless one-time migration from legacy /data/adb/stealth_profiles without touching /data/adb once $STORE exists
+if [ ! -d "$STORE" ] && [ -d "$LEGACY_STORE" ]; then
+    mkdir -p "$STORE"
+    cp -a "$LEGACY_STORE"/. "$STORE"/ 2>/dev/null || cp -rf "$LEGACY_STORE"/* "$STORE"/ 2>/dev/null
+fi
+
+mkdir -p "$STORE" "$PUB" "$STORE/.tmp"
+chmod 700 "$STORE" "$PUB" "$STORE/.tmp" 2>/dev/null
+export TMPDIR="$STORE/.tmp"
 
 rand_hex() {
     od -An -tx1 -N "$1" /dev/urandom 2>/dev/null | tr -d ' \n'
+}
+
+rand_uuid() {
+    local H
+    H="$(rand_hex 16)"
+    printf '%.8s-%.4s-4%.3s-8%.3s-%.12s\n' \
+        "$H" "$(printf '%s' "$H" | cut -c9-12)" "$(printf '%s' "$H" | cut -c13-15)" \
+        "$(printf '%s' "$H" | cut -c16-18)" "$(printf '%s' "$H" | cut -c19-30)"
+}
+
+rand_gsf_id() {
+    local H
+    H="$(rand_hex 8)"
+    awk -v h="$H" 'BEGIN {
+        n = 0;
+        for (i = 1; i <= length(h); i++) {
+            c = tolower(substr(h, i, 1));
+            d = index("0123456789abcdef", c) - 1;
+            if (d < 0) d = 0;
+            n = n * 16 + d;
+        }
+        # Keep positive 19-digit range matching Google GSF android_id format
+        printf "%.0f\n", 3458764513820540928 + (n % 1152921504606846976);
+    }'
+}
+
+rand_storage_gb() {
+    local R
+    R=$(( 0x$(rand_hex 1) % 3 ))
+    case "$R" in
+        0) echo "64" ;;
+        1) echo "128" ;;
+        *) echo "256" ;;
+    esac
+}
+
+gen_install_update_times() {
+    local NOW_SEC R1 R2 AGE_SEC INS_SEC UPD_SPAN UPD_SEC
+    NOW_SEC="$(date +%s 2>/dev/null || echo 1710000000)"
+    [ "$NOW_SEC" -lt 1600000000 ] 2>/dev/null && NOW_SEC=1710000000
+    R1=$(( 0x$(rand_hex 2) ))
+    R2=$(( 0x$(rand_hex 2) ))
+    # Realistic install 7..180 days ago; avoid 32-bit mksh overflow by appending "000" instead of * 1000
+    AGE_SEC=$(( (7 + (R1 % 174)) * 86400 + (R2 % 86400) ))
+    INS_SEC=$(( NOW_SEC - AGE_SEC ))
+    INSTALL_TIME="${INS_SEC}000"
+    UPD_SPAN=$(( AGE_SEC / 2 ))
+    if [ "$UPD_SPAN" -gt 3600 ]; then
+        UPD_SEC=$(( INS_SEC + (R2 % UPD_SPAN) ))
+        UPDATE_TIME="${UPD_SEC}000"
+    else
+        UPDATE_TIME="$INSTALL_TIME"
+    fi
 }
 
 get_pkg_uid() {
@@ -32,6 +94,13 @@ get_pkg_uid() {
     else
         dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -n 1
     fi
+}
+
+is_protected_google_pkg() {
+    case "$1" in
+        com.google.android.gms|com.android.vending|com.google.android.gsf) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 is_valid_app_ctx() {
@@ -108,7 +177,7 @@ apply_dir_ctx() {
     local DIR="$1" CTX="$2"
     [ -d "$DIR" ] || return 0
     if is_valid_app_ctx "$CTX"; then
-        chcon -R "$CTX" "$DIR" >/dev/null 2>&1
+        chcon -hR "$CTX" "$DIR" >/dev/null 2>&1
     else
         restorecon -R "$DIR" >/dev/null 2>&1
     fi
@@ -144,35 +213,37 @@ set_stealth_list_member() {
 }
 
 sync_launcher_enrolled() {
-    local LPKG="com.android.launcher3"
-    local LDIR="/data/data/$LPKG/files"
-    [ -d "/data/data/$LPKG" ] || return 0
-    local LUID LCTX
-    LUID="$(get_pkg_uid "$LPKG")"
-    [ -n "$LUID" ] && [ "$LUID" -ge 10000 ] 2>/dev/null || return 0
-    LCTX="$(read_path_ctx "/data/data/$LPKG")"
-    mkdir -p "$LDIR" 2>/dev/null
-    local TMP="$LDIR/.stealth_enrolled.tmp"
-    local DST="$LDIR/.stealth_enrolled"
-    : > "$TMP"
-    for d in "$STORE"/*; do
-        [ -d "$d" ] && [ -f "$d/meta.conf" ] || continue
-        basename "$d" >> "$TMP"
+    local LPKG
+    for LPKG in com.android.launcher3 org.lineageos.trebuchet com.android.launcher3.quickstep; do
+        local LDIR="/data/data/$LPKG/files"
+        [ -d "/data/data/$LPKG" ] || continue
+        local LUID LCTX
+        LUID="$(get_pkg_uid "$LPKG")"
+        [ -n "$LUID" ] && [ "$LUID" -ge 10000 ] 2>/dev/null || continue
+        LCTX="$(read_path_ctx "/data/data/$LPKG")"
+        mkdir -p "$LDIR" 2>/dev/null
+        local TMP="$LDIR/.stealth_enrolled.tmp"
+        local DST="$LDIR/.stealth_enrolled"
+        : > "$TMP"
+        for d in "$STORE"/*; do
+            [ -d "$d" ] && [ -f "$d/meta.conf" ] || continue
+            basename "$d" >> "$TMP"
+        done
+        mv -f "$TMP" "$DST" 2>/dev/null
+        chown "$LUID:$LUID" "$LDIR" "$DST" 2>/dev/null
+        chmod 600 "$DST" 2>/dev/null
+        if [ -n "$LCTX" ]; then
+            chcon "$LCTX" "$LDIR" "$DST" 2>/dev/null
+        else
+            restorecon "$LDIR" "$DST" >/dev/null 2>&1
+        fi
     done
-    mv -f "$TMP" "$DST" 2>/dev/null
-    chown "$LUID:$LUID" "$LDIR" "$DST" 2>/dev/null
-    chmod 600 "$DST" 2>/dev/null
-    if [ -n "$LCTX" ]; then
-        chcon "$LCTX" "$LDIR" "$DST" 2>/dev/null
-    else
-        restorecon "$LDIR" "$DST" >/dev/null 2>&1
-    fi
 }
 
 sync_kernel_stealth_lists() {
     [ -w "$KERNEL_MAP" ] || return 0
     local CSV UIDS P U
-    for PAIR in "rom_stealth_hide_dev_apps:hide_dev" "rom_stealth_hide_applist_apps:hide_al" "rom_stealth_hidden_packages:hidden_pkgs"; do
+    for PAIR in "rom_stealth_hide_dev_apps:hide_dev" "rom_stealth_hide_applist_apps:hide_al" "rom_stealth_strict_applist_apps:strict_al" "rom_stealth_iso_storage_apps:iso_storage" "rom_stealth_hidden_packages:hidden_pkgs"; do
         local SKEY="${PAIR%%:*}"
         local PREFIX="${PAIR#*:}"
         CSV="$(settings get secure "$SKEY" 2>/dev/null)"
@@ -192,16 +263,61 @@ sync_kernel_stealth_lists() {
     done
 }
 
+apply_storage_isolation() {
+    local PKG="$1" ENABLED="${2:-1}" FORCE="${3:-0}"
+    local CUR_ISO SDK_INT
+    CUR_ISO="$(settings get secure rom_stealth_iso_storage_apps 2>/dev/null)"
+    [ "$CUR_ISO" = "null" ] && CUR_ISO=""
+    SDK_INT="$(getprop ro.build.version.sdk 2>/dev/null || echo 29)"
+    if [ "$ENABLED" = "1" ]; then
+        if [ "$FORCE" != "1" ] && echo ",$CUR_ISO," | grep -q ",$PKG,"; then
+            return 0
+        fi
+        local PERMS="android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_MEDIA_LOCATION"
+        local OPS="READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE LEGACY_STORAGE MANAGE_EXTERNAL_STORAGE ACCESS_MEDIA_LOCATION"
+        if [ "${SDK_INT:-29}" -ge 33 ] 2>/dev/null; then
+            PERMS="$PERMS android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_MEDIA_AUDIO"
+            OPS="$OPS READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO"
+        fi
+        for perm in $PERMS; do
+            pm revoke "$PKG" "$perm" >/dev/null 2>&1
+        done
+        for op in $OPS; do
+            appops set "$PKG" "$op" ignore >/dev/null 2>&1
+        done
+        set_stealth_list_member rom_stealth_iso_storage_apps "$PKG" 1
+    else
+        local OPS="READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE LEGACY_STORAGE MANAGE_EXTERNAL_STORAGE ACCESS_MEDIA_LOCATION"
+        if [ "${SDK_INT:-29}" -ge 33 ] 2>/dev/null; then
+            OPS="$OPS READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO"
+        fi
+        for op in $OPS; do
+            appops set "$PKG" "$op" default >/dev/null 2>&1
+        done
+        set_stealth_list_member rom_stealth_iso_storage_apps "$PKG" 0
+    fi
+}
+
 apply_runtime_flags() {
     PKG="$1"; CONF="$2"
     [ -f "$CONF" ] || return 0
     HA="$(sed -n 's/^HIDE_APPS=//p' "$CONF" | head -n 1)"
+    SA="$(sed -n 's/^STRICT_APPLIST=//p' "$CONF" | head -n 1)"
     CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF" | head -n 1)"
+    SI="$(sed -n 's/^STORAGE_ISOLATION=//p' "$CONF" | head -n 1)"
 
     set_stealth_list_member rom_stealth_hide_dev_apps "$PKG" 1
+    set_stealth_list_member rom_stealth_hide_mock_apps "$PKG" 1
+    local HMG
+    HMG="$(settings get secure rom_stealth_hide_mock_global 2>/dev/null)"
+    if [ -z "$HMG" ] || [ "$HMG" = "null" ]; then
+        settings put secure rom_stealth_hide_mock_global 1 >/dev/null 2>&1
+    fi
     set_stealth_list_member rom_stealth_hide_a11y_apps "$PKG" 1
     set_stealth_list_member rom_stealth_hide_applist_apps "$PKG" "${HA:-1}"
+    set_stealth_list_member rom_stealth_strict_applist_apps "$PKG" "${SA:-1}"
     set_stealth_list_member rom_stealth_prompt_apps "$PKG" 1
+    apply_storage_isolation "$PKG" "${SI:-1}"
 
     if [ "${CG:-1}" = "1" ]; then
         appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
@@ -212,13 +328,9 @@ apply_runtime_flags() {
 
 harden_app_perms_and_stealth() {
     PKG="$1"
-    pm revoke "$PKG" android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1
-    pm revoke "$PKG" android.permission.WRITE_EXTERNAL_STORAGE >/dev/null 2>&1
-    appops set "$PKG" READ_EXTERNAL_STORAGE ignore >/dev/null 2>&1
-    appops set "$PKG" WRITE_EXTERNAL_STORAGE ignore >/dev/null 2>&1
-    appops set "$PKG" LEGACY_STORAGE ignore >/dev/null 2>&1
+    apply_storage_isolation "$PKG" 1
 
-    for skey in rom_stealth_hide_dev_apps rom_stealth_hide_applist_apps rom_stealth_hide_a11y_apps rom_stealth_prompt_apps; do
+    for skey in rom_stealth_hide_dev_apps rom_stealth_hide_mock_apps rom_stealth_hide_applist_apps rom_stealth_strict_applist_apps rom_stealth_hide_a11y_apps rom_stealth_prompt_apps; do
         set_stealth_list_member "$skey" "$PKG" 1
     done
     appops set "$PKG" READ_CLIPBOARD ignore >/dev/null 2>&1
@@ -251,27 +363,153 @@ swap_sdcard_hidden() {
     fi
 }
 
+fix_keystore2_perms() {
+    [ -e "$KEYSTORE2_DB" ] || return 0
+    chown 1017:1017 "${KEYSTORE2_DB}"* 2>/dev/null
+    chmod 600 "${KEYSTORE2_DB}"* 2>/dev/null
+    restorecon "${KEYSTORE2_DB}"* >/dev/null 2>&1
+}
+
+keystore2_export_uid() {
+    local UID_NUM="$1" OUT_DB="$2"
+    [ -f "$KEYSTORE2_DB" ] && command -v sqlite3 >/dev/null 2>&1 || return 0
+    [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null || return 0
+    mkdir -p "$(dirname "$OUT_DB")" 2>/dev/null
+    rm -f "$OUT_DB" "${OUT_DB}-wal" "${OUT_DB}-shm" 2>/dev/null
+    sqlite3 "$KEYSTORE2_DB" <<SQL >/dev/null 2>&1
+PRAGMA busy_timeout=5000;
+ATTACH DATABASE '$OUT_DB' AS prof;
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS prof.keyentry AS SELECT * FROM main.keyentry WHERE 0;
+CREATE TABLE IF NOT EXISTS prof.blobentry AS SELECT * FROM main.blobentry WHERE 0;
+CREATE TABLE IF NOT EXISTS prof.blobmetadata AS SELECT * FROM main.blobmetadata WHERE 0;
+CREATE TABLE IF NOT EXISTS prof.keyparameter AS SELECT * FROM main.keyparameter WHERE 0;
+CREATE TABLE IF NOT EXISTS prof.keymetadata AS SELECT * FROM main.keymetadata WHERE 0;
+INSERT INTO prof.keyentry SELECT * FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM;
+INSERT INTO prof.blobentry SELECT b.* FROM main.blobentry b INNER JOIN prof.keyentry k ON b.keyentryid = k.id;
+INSERT INTO prof.blobmetadata SELECT m.* FROM main.blobmetadata m INNER JOIN prof.blobentry b ON m.blobentryid = b.id;
+INSERT INTO prof.keyparameter SELECT p.* FROM main.keyparameter p INNER JOIN prof.keyentry k ON p.keyentryid = k.id;
+INSERT INTO prof.keymetadata SELECT m.* FROM main.keymetadata m INNER JOIN prof.keyentry k ON m.keyentryid = k.id;
+COMMIT;
+DETACH DATABASE prof;
+SQL
+    if [ -f "$OUT_DB" ]; then
+        local CNT
+        CNT="$(sqlite3 "$OUT_DB" 'SELECT COUNT(*) FROM keyentry;' 2>/dev/null)"
+        if [ -z "$CNT" ] || [ "$CNT" = "0" ]; then
+            rm -f "$OUT_DB" "${OUT_DB}-wal" "${OUT_DB}-shm" 2>/dev/null
+        fi
+    fi
+    fix_keystore2_perms
+}
+
+keystore2_delete_uid() {
+    local UID_NUM="$1"
+    [ -f "$KEYSTORE2_DB" ] && command -v sqlite3 >/dev/null 2>&1 || return 0
+    [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null || return 0
+    sqlite3 "$KEYSTORE2_DB" <<SQL >/dev/null 2>&1
+PRAGMA busy_timeout=5000;
+BEGIN IMMEDIATE;
+DELETE FROM main.blobmetadata WHERE blobentryid IN (
+    SELECT id FROM main.blobentry WHERE keyentryid IN (
+        SELECT id FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM
+    )
+);
+DELETE FROM main.blobentry WHERE keyentryid IN (
+    SELECT id FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM
+);
+DELETE FROM main.keyparameter WHERE keyentryid IN (
+    SELECT id FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM
+);
+DELETE FROM main.keymetadata WHERE keyentryid IN (
+    SELECT id FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM
+);
+DELETE FROM main.keyentry WHERE domain = 0 AND namespace = $UID_NUM;
+COMMIT;
+SQL
+    fix_keystore2_perms
+}
+
+keystore2_import_uid() {
+    local UID_NUM="$1" SRC_DB="$2"
+    [ -f "$KEYSTORE2_DB" ] && [ -f "$SRC_DB" ] && command -v sqlite3 >/dev/null 2>&1 || return 0
+    [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null || return 0
+    sqlite3 "$KEYSTORE2_DB" <<SQL >/dev/null 2>&1
+PRAGMA busy_timeout=5000;
+ATTACH DATABASE '$SRC_DB' AS prof;
+BEGIN IMMEDIATE;
+CREATE TEMP TABLE kmap (old_id INTEGER PRIMARY KEY, new_id INTEGER UNIQUE);
+INSERT INTO kmap(old_id, new_id)
+SELECT p.id,
+       CASE WHEN EXISTS(SELECT 1 FROM main.keyentry m WHERE m.id = p.id)
+            THEN abs(random())
+            ELSE p.id END
+FROM prof.keyentry p;
+CREATE TEMP TABLE bmap (old_id INTEGER PRIMARY KEY, new_id INTEGER UNIQUE);
+INSERT INTO bmap(old_id, new_id)
+SELECT b.id,
+       CASE WHEN EXISTS(SELECT 1 FROM main.blobentry m WHERE m.id = b.id)
+            THEN abs(random())
+            ELSE b.id END
+FROM prof.blobentry b;
+INSERT INTO main.keyentry (id, key_type, domain, namespace, alias, state, km_uuid)
+SELECT km.new_id, p.key_type, 0, $UID_NUM, p.alias, p.state, p.km_uuid
+FROM prof.keyentry p INNER JOIN kmap km ON km.old_id = p.id;
+INSERT INTO main.blobentry (id, subcomponent_type, keyentryid, blob)
+SELECT bm.new_id, b.subcomponent_type, km.new_id, b.blob
+FROM prof.blobentry b
+INNER JOIN bmap bm ON bm.old_id = b.id
+INNER JOIN kmap km ON km.old_id = b.keyentryid;
+INSERT INTO main.blobmetadata (blobentryid, tag, data)
+SELECT bm.new_id, m.tag, m.data
+FROM prof.blobmetadata m INNER JOIN bmap bm ON bm.old_id = m.blobentryid;
+INSERT INTO main.keyparameter (keyentryid, tag, data, security_level)
+SELECT km.new_id, p.tag, p.data, p.security_level
+FROM prof.keyparameter p INNER JOIN kmap km ON km.old_id = p.keyentryid;
+INSERT INTO main.keymetadata (keyentryid, tag, data)
+SELECT km.new_id, m.tag, m.data
+FROM prof.keymetadata m INNER JOIN kmap km ON km.old_id = m.keyentryid;
+DROP TABLE kmap;
+DROP TABLE bmap;
+COMMIT;
+DETACH DATABASE prof;
+SQL
+    fix_keystore2_perms
+}
+
 swap_keystore_for_uid() {
     PKG="$1"; UID_NUM="$2"; SRC_PROF="$3"; DST_PROF="$4"
-    [ -d "$KEYSTORE_DIR" ] || return 0
     PDIR="$STORE/$PKG"
     KS_SAVE="$PDIR/$SRC_PROF/keystore"
     KS_REST="$PDIR/$DST_PROF/keystore"
     mkdir -p "$KS_SAVE"
 
-    for kf in "$KEYSTORE_DIR/${UID_NUM}_"*; do
-        [ -e "$kf" ] || continue
-        mv -f "$kf" "$KS_SAVE/" 2>/dev/null
-    done
-
-    if [ -d "$KS_REST" ]; then
-        for kf in "$KS_REST/${UID_NUM}_"*; do
+    # Keystore 1.0 (Android 10-11): per-UID files under /data/misc/keystore/user_0/
+    # Must include BOTH "${UID}_*" (keys/certs) AND ".${UID}_*" (hidden .<uid>_chr_* keymaster characteristics)
+    if [ -d "$KEYSTORE_DIR" ]; then
+        for kf in "$KEYSTORE_DIR/${UID_NUM}_"* "$KEYSTORE_DIR/.${UID_NUM}_"*; do
             [ -e "$kf" ] || continue
-            mv -f "$kf" "$KEYSTORE_DIR/" 2>/dev/null
+            mv -f "$kf" "$KS_SAVE/" 2>/dev/null
         done
-        chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-        chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-        restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+
+        if [ -d "$KS_REST" ]; then
+            for kf in "$KS_REST/${UID_NUM}_"* "$KS_REST/.${UID_NUM}_"*; do
+                [ -e "$kf" ] || continue
+                mv -f "$kf" "$KEYSTORE_DIR/" 2>/dev/null
+            done
+            chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* "$KEYSTORE_DIR/.${UID_NUM}_"* 2>/dev/null
+            chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* "$KEYSTORE_DIR/.${UID_NUM}_"* 2>/dev/null
+            restorecon "$KEYSTORE_DIR/${UID_NUM}_"* "$KEYSTORE_DIR/.${UID_NUM}_"* >/dev/null 2>&1
+        fi
+    fi
+
+    # Keystore 2.0 (Android 12-14+): SQLite database /data/misc/keystore/persistent.sqlite
+    if [ -f "$KEYSTORE2_DB" ]; then
+        keystore2_export_uid "$UID_NUM" "$KS_SAVE/keystore2.sqlite"
+        keystore2_delete_uid "$UID_NUM"
+        if [ -f "$KS_REST/keystore2.sqlite" ]; then
+            keystore2_import_uid "$UID_NUM" "$KS_REST/keystore2.sqlite"
+        fi
     fi
 }
 
@@ -280,6 +518,8 @@ update_os_ssaid() {
     [ -f "$SSAID_XML" ] && [ -n "$NEW_SSAID" ] || return 0
     if grep -q "package=\"$PKG\"" "$SSAID_XML" 2>/dev/null; then
         sed -i "/package=\"$PKG\"/ s/value=\"[^\"]*\"/value=\"$NEW_SSAID\"/g; /package=\"$PKG\"/ s/defaultValue=\"[^\"]*\"/defaultValue=\"$NEW_SSAID\"/g" "$SSAID_XML" 2>/dev/null
+        chown 1000:1000 "$SSAID_XML" 2>/dev/null
+        chmod 600 "$SSAID_XML" 2>/dev/null
     fi
 }
 
@@ -327,7 +567,7 @@ assign_host_stock_vars() {
     MODEL="$HOST_MODEL"; BRAND="$HOST_BRAND"; MANUF="$HOST_MANUF"
     DEVICE="$HOST_DEVICE"; PRODUCT="$HOST_PRODUCT"
     BOARD="$HOST_BOARD"; PLATFORM="$HOST_PLATFORM"; HARDWARE="$HOST_HARDWARE"
-    CPU_HW="$HOST_CPU_HW"; RAM_MB="0"; FP="$HOST_FP"
+    CPU_HW="$HOST_CPU_HW"; RAM_MB="0"; STORAGE_GB="0"; FP="$HOST_FP"
 }
 
 write_preset() {
@@ -341,6 +581,9 @@ write_preset() {
     DEEP_NATIVE="${8:-1}"
     SERIAL="$(rand_hex 5 | tr 'a-f' 'A-F')"
     MEDIA_DRM_ID="$(rand_hex 32)"
+    GAID="$(rand_uuid)"
+    APP_SET_ID="$(rand_uuid)"
+    GSF_ID="$(rand_gsf_id)"
     PLATFORM="lahaina"
 
     case "$PRESET" in
@@ -386,42 +629,215 @@ write_preset() {
     esac
 
     UPTIME_OFF=$(( (0x$(rand_hex 2) % 60000) + 1800 ))
+    if [ "$PRESET" = "stock" ]; then
+        STORAGE_GB="0"
+    else
+        STORAGE_GB="$(rand_storage_gb)"
+    fi
+    gen_install_update_times
 
     PREV_INST=""
     PREV_PL=""
+    PREV_IGOOG=""
+    PREV_ICTAB=""
+    PREV_ISO_STOR=""
+    PREV_STRICT_AL=""
+    PREV_ITIME=""
+    PREV_UTIME=""
     if [ -f "$CONF" ]; then
         PREV_INST="$(sed -n 's/^INSTALLER_PKG=//p' "$CONF" | head -n 1)"
         PREV_PL="$(sed -n 's/^PROMPT_ON_LAUNCH=//p' "$CONF" | head -n 1)"
+        PREV_IGOOG="$(sed -n 's/^ISOLATE_GOOGLE=//p' "$CONF" | head -n 1)"
+        PREV_ICTAB="$(sed -n 's/^ISOLATE_CUSTOM_TABS=//p' "$CONF" | head -n 1)"
+        PREV_ISO_STOR="$(sed -n 's/^STORAGE_ISOLATION=//p' "$CONF" | head -n 1)"
+        PREV_STRICT_AL="$(sed -n 's/^STRICT_APPLIST=//p' "$CONF" | head -n 1)"
+        PREV_ITIME="$(sed -n 's/^INSTALL_TIME=//p' "$CONF" | head -n 1)"
+        PREV_UTIME="$(sed -n 's/^UPDATE_TIME=//p' "$CONF" | head -n 1)"
+    fi
+    if [ -n "$PREV_INST" ] && [ -n "$DEF_INST" ] && [ "$PRESET" != "stock" ]; then
+        if [ "$DEF_INST" = "com.android.vending" ] && [ "$PREV_INST" = "com.huawei.appmarket" ]; then
+            PREV_INST="com.android.vending"
+        elif [ "$DEF_INST" = "com.huawei.appmarket" ] && [ "$PREV_INST" = "com.android.vending" ]; then
+            PREV_INST="com.huawei.appmarket"
+        fi
     fi
     INSTALLER_PKG="${PREV_INST:-${DEF_INST:-system}}"
     PROMPT_ON_LAUNCH="1"
+    ISOLATE_GOOGLE="${PREV_IGOOG:-1}"
+    ISOLATE_CUSTOM_TABS="${PREV_ICTAB:-0}"
+    STORAGE_ISOLATION="${PREV_ISO_STOR:-1}"
+    STRICT_APPLIST="${PREV_STRICT_AL:-1}"
+    [ -n "$PREV_ITIME" ] && INSTALL_TIME="$PREV_ITIME"
+    [ -n "$PREV_UTIME" ] && UPDATE_TIME="$PREV_UTIME"
 
-    cat > "$CONF" << EOF
-PRESET=$PRESET
-SSAID=$SSAID
-SOC_SERIAL=$SOC_HEX
-BOOT_ID=$BOOT_HEX
-UPTIME_OFF=$UPTIME_OFF
-RAM_MB=$RAM_MB
-CPU_HW=$CPU_HW
-MODEL=$MODEL
-BRAND=$BRAND
-MANUFACTURER=$MANUF
-DEVICE=$DEVICE
-PRODUCT=$PRODUCT
-BOARD=$BOARD
-PLATFORM=$PLATFORM
-HARDWARE=$HARDWARE
-FINGERPRINT=$FP
-SERIAL=$SERIAL
-MEDIA_DRM_ID=$MEDIA_DRM_ID
-INSTALLER_PKG=$INSTALLER_PKG
-PROMPT_ON_LAUNCH=$PROMPT_ON_LAUNCH
-HIDE_APPS=$HIDE_APPS
-CLIP_GUARD=$CLIP_GUARD
-DEEP_NATIVE=$DEEP_NATIVE
-EOF
+    {
+        printf 'PRESET=%s\n' "$PRESET"
+        printf 'SSAID=%s\n' "$SSAID"
+        printf 'GAID=%s\n' "$GAID"
+        printf 'APP_SET_ID=%s\n' "$APP_SET_ID"
+        printf 'GSF_ID=%s\n' "$GSF_ID"
+        printf 'SOC_SERIAL=%s\n' "$SOC_HEX"
+        printf 'BOOT_ID=%s\n' "$BOOT_HEX"
+        printf 'UPTIME_OFF=%s\n' "$UPTIME_OFF"
+        printf 'RAM_MB=%s\n' "$RAM_MB"
+        printf 'STORAGE_GB=%s\n' "$STORAGE_GB"
+        printf 'INSTALL_TIME=%s\n' "$INSTALL_TIME"
+        printf 'UPDATE_TIME=%s\n' "$UPDATE_TIME"
+        printf 'CPU_HW=%s\n' "$CPU_HW"
+        printf 'MODEL=%s\n' "$MODEL"
+        printf 'BRAND=%s\n' "$BRAND"
+        printf 'MANUFACTURER=%s\n' "$MANUF"
+        printf 'DEVICE=%s\n' "$DEVICE"
+        printf 'PRODUCT=%s\n' "$PRODUCT"
+        printf 'BOARD=%s\n' "$BOARD"
+        printf 'PLATFORM=%s\n' "$PLATFORM"
+        printf 'HARDWARE=%s\n' "$HARDWARE"
+        printf 'FINGERPRINT=%s\n' "$FP"
+        printf 'SERIAL=%s\n' "$SERIAL"
+        printf 'MEDIA_DRM_ID=%s\n' "$MEDIA_DRM_ID"
+        printf 'INSTALLER_PKG=%s\n' "$INSTALLER_PKG"
+        printf 'PROMPT_ON_LAUNCH=%s\n' "$PROMPT_ON_LAUNCH"
+        printf 'HIDE_APPS=%s\n' "$HIDE_APPS"
+        printf 'STRICT_APPLIST=%s\n' "$STRICT_APPLIST"
+        printf 'CLIP_GUARD=%s\n' "$CLIP_GUARD"
+        printf 'DEEP_NATIVE=%s\n' "$DEEP_NATIVE"
+        printf 'ISOLATE_GOOGLE=%s\n' "$ISOLATE_GOOGLE"
+        printf 'ISOLATE_CUSTOM_TABS=%s\n' "$ISOLATE_CUSTOM_TABS"
+        printf 'STORAGE_ISOLATION=%s\n' "$STORAGE_ISOLATION"
+    } > "$CONF"
     chmod 644 "$CONF"
+}
+
+write_sprop_file() {
+    local CONF="$1" DST="$2"
+    [ -f "$CONF" ] || return 1
+    local PRESET MODEL BRAND MANUF DEVICE PROD BOARD PLAT HW FP SER
+    PRESET="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
+    [ "$PRESET" = "stock" ] && { rm -f "$DST" 2>/dev/null; return 1; }
+
+    MODEL="$(sed -n 's/^MODEL=//p' "$CONF" | head -n 1)"
+    BRAND="$(sed -n 's/^BRAND=//p' "$CONF" | head -n 1)"
+    MANUF="$(sed -n 's/^MANUFACTURER=//p' "$CONF" | head -n 1)"
+    DEVICE="$(sed -n 's/^DEVICE=//p' "$CONF" | head -n 1)"
+    PROD="$(sed -n 's/^PRODUCT=//p' "$CONF" | head -n 1)"
+    BOARD="$(sed -n 's/^BOARD=//p' "$CONF" | head -n 1)"
+    PLAT="$(sed -n 's/^PLATFORM=//p' "$CONF" | head -n 1)"
+    HW="$(sed -n 's/^HARDWARE=//p' "$CONF" | head -n 1)"
+    FP="$(sed -n 's/^FINGERPRINT=//p' "$CONF" | head -n 1)"
+    SER="$(sed -n 's/^SERIAL=//p' "$CONF" | head -n 1)"
+
+    local BLOW BUSER BHOST BBAND
+    BLOW="$(printf '%s' "$BRAND" | tr 'A-Z' 'a-z')"
+    BUSER="android-build"
+    BHOST="android-build-01"
+    case "$BLOW" in
+        samsung) BUSER="dpi"; BHOST="SWDG4612" ;;
+        google)  BUSER="android-build"; BHOST="abfarm-us-west1-c-0042" ;;
+        xiaomi|redmi|poco) BUSER="builder"; BHOST="c3-miui-ota-bd12.bj" ;;
+        oppo|realme|oneplus) BUSER="root"; BHOST="dg02-pool03-kvm48" ;;
+        vivo|iqoo) BUSER="android-build"; BHOST="compiler-bj-04" ;;
+        huawei|honor) BUSER="android-build"; BHOST="cn-central-hcd-2a-18" ;;
+    esac
+    case "$PLAT" in
+        gs101)    BBAND="g5123b-102855-230614-B-10339972" ;;
+        mt6877)   BBAND="MOLY.NR15.R3.MP.V118.P12,MOLY.NR15.R3.MP.V118.P12" ;;
+        kirin990) BBAND="21C20B369S000C000,21C20B369S000C000" ;;
+        *)        BBAND="MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1,MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1" ;;
+    esac
+
+    local TMP="${DST}.tmp"
+    {
+        if [ -n "$BRAND" ]; then
+            for pfx in ro.product ro.product.system ro.product.vendor ro.product.odm ro.product.product ro.product.system_ext; do
+                printf '%s.brand=%s\n' "$pfx" "$BRAND"
+            done
+            printf 'ro.build.user=%s\n' "$BUSER"
+            for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.odm.build ro.system_ext.build ro.bootimage.build; do
+                printf '%s.host=%s\n' "$pfx" "$BHOST"
+            done
+            [ -n "$BLOW" ] && printf 'ro.com.google.clientidbase=android-%s\n' "$BLOW"
+            case "$BLOW" in
+                samsung)
+                    printf 'ro.boot.warranty_bit=0\nro.warranty_bit=0\nro.vendor.boot.warranty_bit=0\nro.vendor.warranty_bit=0\n' ;;
+                realme)
+                    printf 'ro.boot.realme.lockstate=1\nro.boot.realmebootstate=green\n' ;;
+                oppo|oneplus)
+                    printf 'ro.is_ever_orange=0\n' ;;
+            esac
+        fi
+        if [ -n "$MANUF" ]; then
+            for pfx in ro.product ro.product.system ro.product.vendor ro.product.odm ro.product.product ro.product.system_ext; do
+                printf '%s.manufacturer=%s\n' "$pfx" "$MANUF"
+            done
+        fi
+        if [ -n "$MODEL" ]; then
+            for pfx in ro.product ro.product.system ro.product.vendor ro.product.odm ro.product.product ro.product.system_ext; do
+                printf '%s.model=%s\n' "$pfx" "$MODEL"
+            done
+            printf 'persist.sys.exif.model=%s\npersist.vendor.camera.exif.model=%s\nnet.bt.name=%s\n' "$MODEL" "$MODEL" "$MODEL"
+        fi
+        if [ -n "$DEVICE" ]; then
+            for pfx in ro.product ro.product.system ro.product.vendor ro.product.odm ro.product.product ro.product.system_ext; do
+                printf '%s.device=%s\n' "$pfx" "$DEVICE"
+            done
+            printf 'ro.build.product=%s\nro.bootloader=%s-BL-202401\nro.boot.bootloader=%s-BL-202401\n' "$DEVICE" "$DEVICE" "$DEVICE"
+        fi
+        if [ -n "$PROD" ]; then
+            for pfx in ro.product ro.product.system ro.product.vendor ro.product.odm ro.product.product ro.product.system_ext; do
+                printf '%s.name=%s\n' "$pfx" "$PROD"
+            done
+        fi
+        [ -n "$BOARD" ] && printf 'ro.product.board=%s\n' "$BOARD"
+        if [ -n "$PLAT" ]; then
+            printf 'ro.board.platform=%s\ngsm.version.baseband=%s\n' "$PLAT" "$BBAND"
+        fi
+        [ -n "$HW" ] && printf 'ro.hardware=%s\nro.boot.hardware=%s\n' "$HW" "$HW"
+        [ -n "$SER" ] && printf 'ro.serialno=%s\nro.boot.serialno=%s\n' "$SER" "$SER"
+        if [ -n "$FP" ]; then
+            for pfx in ro.build ro.system.build ro.vendor.build ro.odm.build ro.product.build ro.system_ext.build ro.bootimage.build; do
+                printf '%s.fingerprint=%s\n' "$pfx" "$FP"
+            done
+            local AFTER_C1="${FP#*:}"
+            local FP_REL="${AFTER_C1%%/*}"
+            local REST1="${AFTER_C1#*/}"
+            local FP_ID="${REST1%%/*}"
+            local REST2="${REST1#*/}"
+            local FP_INC="${REST2%%:*}"
+            local TAIL="${FP##*:}"
+            local FP_TYPE="${TAIL%%/*}"
+            local FP_TAGS="${TAIL#*/}"
+            [ -z "$FP_TYPE" ] && FP_TYPE="user"
+            [ -z "$FP_TAGS" ] && FP_TAGS="release-keys"
+            if [ -n "$FP_REL" ]; then
+                for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.system_ext.build ro.odm.build ro.bootimage.build; do
+                    printf '%s.version.release=%s\n%s.version.release_or_codename=%s\n' "$pfx" "$FP_REL" "$pfx" "$FP_REL"
+                done
+            fi
+            if [ -n "$FP_ID" ]; then
+                printf 'ro.build.display.id=%s\n' "$FP_ID"
+                for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.system_ext.build ro.odm.build ro.bootimage.build; do
+                    printf '%s.id=%s\n' "$pfx" "$FP_ID"
+                done
+            fi
+            if [ -n "$FP_INC" ]; then
+                for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.system_ext.build ro.odm.build ro.bootimage.build; do
+                    printf '%s.version.incremental=%s\n' "$pfx" "$FP_INC"
+                done
+            fi
+            for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.system_ext.build ro.odm.build ro.bootimage.build; do
+                printf '%s.type=%s\n%s.tags=%s\n' "$pfx" "$FP_TYPE" "$pfx" "$FP_TAGS"
+            done
+            if [ -n "$PROD" ]; then
+                printf 'ro.build.flavor=%s-%s\n' "$PROD" "$FP_TYPE"
+                if [ -n "$FP_REL" ] && [ -n "$FP_ID" ] && [ -n "$FP_INC" ]; then
+                    printf 'ro.build.description=%s-%s %s %s %s %s\n' "$PROD" "$FP_TYPE" "$FP_REL" "$FP_ID" "$FP_INC" "$FP_TAGS"
+                fi
+            fi
+        fi
+        printf 'ro.crypto.state=encrypted\nro.oem_unlock_supported=0\nsys.oem_unlock_allowed=0\n'
+        printf 'ro.boot.verifiedbootstate=green\nro.boot.veritymode=enforcing\nro.boot.flash.locked=1\n'
+        printf 'ro.boot.vbmeta.device_state=locked\nvendor.boot.vbmeta.device_state=locked\n'
+    } > "$TMP" 2>/dev/null && mv -f "$TMP" "$DST" 2>/dev/null
 }
 
 publish_profile() {
@@ -432,8 +848,7 @@ publish_profile() {
     [ -f "$CONF" ] || return 1
     UID_NUM="$(get_pkg_uid "$PKG")"
     cp -f "$CONF" "$PUB/$PKG.conf"
-    chmod 644 "$PUB/$PKG.conf"
-    chcon u:object_r:shell_data_file:s0 "$PUB/$PKG.conf" 2>/dev/null
+    chmod 600 "$PUB/$PKG.conf" 2>/dev/null
 
     SSAID_VAL="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
     update_os_ssaid "$PKG" "$SSAID_VAL"
@@ -445,15 +860,21 @@ publish_profile() {
     apply_runtime_flags "$PKG" "$CONF"
 
     if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null; then
-        # Write app-private readable copy inside /data/data/<pkg>/ (100% SELinux-safe for untrusted_app)
+        # Write app-private readable copies inside /data/data/<pkg>/ (100% SELinux-safe for untrusted_app)
         APP_CTX="$(get_app_selinux_ctx "$PKG" "$UID_NUM")"
         save_app_selinux_ctx "$PKG" "$APP_CTX"
+        DN_VAL="$(sed -n 's/^DEEP_NATIVE=//p' "$CONF" | head -n 1)"
+        PRESET_VAL="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
+        SPROP_PATH=""
         if [ -d "/data/data/$PKG" ]; then
             if ! read_path_ctx "/data/data/$PKG" >/dev/null; then
                 chown -R "$UID_NUM:$UID_NUM" "/data/data/$PKG" 2>/dev/null
                 apply_dir_ctx "/data/data/$PKG" "$APP_CTX"
                 fix_app_lib_symlink "$PKG" "$UID_NUM" "/data/data/$PKG"
                 is_valid_app_ctx "$APP_CTX" && [ -L "/data/data/$PKG/lib" ] && chcon -h "$APP_CTX" "/data/data/$PKG/lib" 2>/dev/null
+            fi
+            if [ -L "/data/data/$PKG/lib" ] && is_valid_app_ctx "$APP_CTX"; then
+                chcon -h "$APP_CTX" "/data/data/$PKG/lib" 2>/dev/null
             fi
             cp -f "$CONF" "/data/data/$PKG/.stealth_profile.conf"
             chown "$UID_NUM:$UID_NUM" "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
@@ -463,29 +884,43 @@ publish_profile() {
             else
                 restorecon "/data/data/$PKG/.stealth_profile.conf" 2>/dev/null
             fi
+
+            # Pre-generate .stealth_sprop before app launch so Bionic (32/64-bit) & kernel build.prop shadow have 0ms readiness
+            if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ]; then
+                if write_sprop_file "$CONF" "/data/data/$PKG/.stealth_sprop"; then
+                    SPROP_PATH="/data/data/$PKG/.stealth_sprop"
+                    chown "$UID_NUM:$UID_NUM" "$SPROP_PATH" 2>/dev/null
+                    chmod 600 "$SPROP_PATH" 2>/dev/null
+                    if is_valid_app_ctx "$APP_CTX"; then
+                        chcon "$APP_CTX" "$SPROP_PATH" 2>/dev/null
+                    else
+                        restorecon "$SPROP_PATH" 2>/dev/null
+                    fi
+                fi
+            else
+                rm -f "/data/data/$PKG/.stealth_sprop" 2>/dev/null
+            fi
         fi
         if [ -d "/data/user_de/0/$PKG" ] && ! read_path_ctx "/data/user_de/0/$PKG" >/dev/null; then
             chown -R "$UID_NUM:$UID_NUM" "/data/user_de/0/$PKG" 2>/dev/null
             apply_dir_ctx "/data/user_de/0/$PKG" "$APP_CTX"
         fi
         cp -f "$CONF" "$PUB/uid_$UID_NUM.conf"
-        chmod 644 "$PUB/uid_$UID_NUM.conf"
-        chcon u:object_r:shell_data_file:s0 "$PUB/uid_$UID_NUM.conf" 2>/dev/null
-        DN_VAL="$(sed -n 's/^DEEP_NATIVE=//p' "$CONF" | head -n 1)"
+        chmod 600 "$PUB/uid_$UID_NUM.conf" 2>/dev/null
         SOC_HEX="$(sed -n 's/^SOC_SERIAL=//p' "$CONF" | head -n 1)"
         BOOT_HEX="$(sed -n 's/^BOOT_ID=//p' "$CONF" | head -n 1)"
         UP_OFF="$(sed -n 's/^UPTIME_OFF=//p' "$CONF" | head -n 1)"
         RAM_VAL="$(sed -n 's/^RAM_MB=//p' "$CONF" | head -n 1)"
+        STOR_VAL="$(sed -n 's/^STORAGE_GB=//p' "$CONF" | head -n 1)"
         HW_VAL="$(sed -n 's/^CPU_HW=//p' "$CONF" | head -n 1)"
-        PRESET_VAL="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
         if [ -w "$KERNEL_MAP" ]; then
             if [ "${DN_VAL:-1}" = "1" ] && [ -n "$SOC_HEX" ]; then
                 if [ "$PRESET_VAL" = "stock" ]; then
                     detect_host_device
-                    printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                    printf '%s|%s|%s|%s|%s|%s||0\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
                 else
                     [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
-                    printf '%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
+                    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" "$SPROP_PATH" "${STOR_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
                 fi
             else
                 printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
@@ -510,7 +945,17 @@ ensure_default() {
 
 default_db_preset() {
     if [ -f "$DEVICES_DB" ]; then
-        local LN="$(grep -n '^Google|.*Pixel 6|' "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
+        local HREL LN
+        HREL="$(getprop ro.build.version.release 2>/dev/null | cut -d. -f1)"
+        if [ -n "$HREL" ]; then
+            LN="$(grep -nE "^Google\|.*:${HREL}/" "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
+            [ -n "$LN" ] && { echo "db:$LN"; return 0; }
+            LN="$(grep -nE "^(Samsung|Xiaomi|OPPO|vivo|OnePlus)\|.*:${HREL}/" "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
+            [ -n "$LN" ] && { echo "db:$LN"; return 0; }
+            LN="$(grep -nE ":${HREL}/" "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
+            [ -n "$LN" ] && { echo "db:$LN"; return 0; }
+        fi
+        LN="$(grep -n '^Google|.*Pixel' "$DEVICES_DB" 2>/dev/null | head -n 1 | cut -d: -f1)"
         [ -n "$LN" ] && { echo "db:$LN"; return 0; }
         LN="$(awk -F'|' 'NR>1 && $1 != "Stock" {print NR; exit}' "$DEVICES_DB" 2>/dev/null)"
         [ -n "$LN" ] && { echo "db:$LN"; return 0; }
@@ -525,6 +970,10 @@ cmd_create() {
     [ -z "$REQ_PRESET" ] || [ "$REQ_PRESET" = "auto" ] && REQ_PRESET="$(default_db_preset)"
     local REQ_SWITCH="${4:-0}"
     [ -z "$REQ_PKG" ] || [ -z "$REQ_NAME" ] && { echo "ERR:Usage: create <pkg> <name> [preset] [switch_now]"; exit 1; }
+    if is_protected_google_pkg "$REQ_PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$REQ_PKG' (preserves Play Integrity / TrickyStore)"
+        exit 1
+    fi
     ensure_default "$REQ_PKG"
     PDIR="$STORE/$REQ_PKG"
     if [ -d "$PDIR/$REQ_NAME" ]; then
@@ -540,11 +989,11 @@ cmd_create() {
     ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
     printf 'ACTIVE=%s\nPROFILES=%s,%s\n' "$ACT" "$PROFS" "$REQ_NAME" > "$PDIR/meta.conf"
     clean_sdcard_scan_bait
-    harden_app_perms_and_stealth "$REQ_PKG"
     if [ "$REQ_SWITCH" = "1" ]; then
         cmd_switch "$REQ_PKG" "$REQ_NAME"
     else
         publish_profile "$REQ_PKG" "$ACT"
+        sync_kernel_stealth_lists
         echo "CREATED:$REQ_NAME:$NEW_SSAID:$NEW_SOC"
     fi
 }
@@ -552,6 +1001,10 @@ cmd_create() {
 cmd_switch() {
     PKG="$1"; TARGET="$2"
     [ -z "$PKG" ] || [ -z "$TARGET" ] && { echo "ERR:Usage: switch <pkg> <profile>"; exit 1; }
+    if is_protected_google_pkg "$PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$PKG' (preserves Play Integrity / TrickyStore)"
+        exit 1
+    fi
     ensure_default "$PKG"
     PDIR="$STORE/$PKG"
     [ -d "$PDIR/$TARGET" ] || { echo "ERR:Profile '$TARGET' not found"; exit 1; }
@@ -614,8 +1067,8 @@ cmd_switch() {
     fi
 
     clean_sdcard_scan_bait
-    harden_app_perms_and_stealth "$PKG"
     publish_profile "$PKG" "$TARGET"
+    sync_kernel_stealth_lists
     airplane_off
     echo "SWITCHED:$PKG:$TARGET:UID=$UID_NUM"
 }
@@ -641,6 +1094,10 @@ cmd_delete() {
 
 cmd_set_preset() {
     PKG="$1"; PRESET="$2"
+    if is_protected_google_pkg "$PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$PKG' (preserves Play Integrity / TrickyStore)"
+        exit 1
+    fi
     ensure_default "$PKG"
     PDIR="$STORE/$PKG"
     ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
@@ -652,14 +1109,18 @@ cmd_set_preset() {
     CG="$(sed -n 's/^CLIP_GUARD=//p' "$CONF")"
     DN="$(sed -n 's/^DEEP_NATIVE=//p' "$CONF")"
     write_preset "$CONF" "$PRESET" "${SSAID:-$(rand_hex 8)}" "${SOC_HEX:-$(rand_hex 4)}" "${BOOT_HEX:-$(rand_hex 16)}" "${HA:-1}" "${CG:-1}" "${DN:-1}"
-    harden_app_perms_and_stealth "$PKG"
     publish_profile "$PKG" "$ACT"
+    sync_kernel_stealth_lists
     am force-stop "$PKG" >/dev/null 2>&1
     echo "PRESET_SET:$PKG:$ACT:$PRESET"
 }
 
 cmd_set_flag() {
     PKG="$1"; KEY="$2"; VAL="$3"
+    if is_protected_google_pkg "$PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$PKG' (preserves Play Integrity / TrickyStore)"
+        exit 1
+    fi
     ensure_default "$PKG"
     PDIR="$STORE/$PKG"
     ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
@@ -670,7 +1131,8 @@ cmd_set_flag() {
         printf '%s=%s\n' "$KEY" "$VAL" >> "$CONF"
     fi
     publish_profile "$PKG" "$ACT"
-    if [ "$KEY" = "INSTALLER_PKG" ] || [ "$KEY" = "DEEP_NATIVE" ]; then
+    sync_kernel_stealth_lists
+    if [ "$KEY" = "INSTALLER_PKG" ] || [ "$KEY" = "DEEP_NATIVE" ] || [ "$KEY" = "ISOLATE_GOOGLE" ] || [ "$KEY" = "ISOLATE_CUSTOM_TABS" ] || [ "$KEY" = "STORAGE_ISOLATION" ] || [ "$KEY" = "STRICT_APPLIST" ]; then
         am force-stop "$PKG" >/dev/null 2>&1
     fi
     echo "FLAG_SET:$PKG:$KEY=$VAL"
@@ -678,22 +1140,36 @@ cmd_set_flag() {
 
 cmd_regen_ids() {
     PKG="$1"
+    if is_protected_google_pkg "$PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$PKG' (preserves Play Integrity / TrickyStore)"
+        exit 1
+    fi
     ensure_default "$PKG"
     PDIR="$STORE/$PKG"
     ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
     CONF="$PDIR/$ACT/profile.conf"
     NEW_SSAID="$(rand_hex 8)"
+    NEW_GAID="$(rand_uuid)"
+    NEW_APPSET="$(rand_uuid)"
+    NEW_GSF="$(rand_gsf_id)"
     NEW_SOC="$(rand_hex 4)"
     NEW_BOOT="$(rand_hex 16)"
     NEW_SER="$(rand_hex 5 | tr 'a-f' 'A-F')"
     NEW_DRM="$(rand_hex 32)"
     NEW_UP=$(( (0x$(rand_hex 2) % 60000) + 1800 ))
+    gen_install_update_times
+    CUR_PRESET="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
+    NEW_STOR="0"
+    [ "$CUR_PRESET" != "stock" ] && NEW_STOR="$(rand_storage_gb)"
     sed -i "s/^SSAID=.*/SSAID=$NEW_SSAID/; s/^SOC_SERIAL=.*/SOC_SERIAL=$NEW_SOC/; s/^BOOT_ID=.*/BOOT_ID=$NEW_BOOT/; s/^SERIAL=.*/SERIAL=$NEW_SER/; s/^UPTIME_OFF=.*/UPTIME_OFF=$NEW_UP/" "$CONF"
-    if grep -q '^MEDIA_DRM_ID=' "$CONF"; then
-        sed -i "s/^MEDIA_DRM_ID=.*/MEDIA_DRM_ID=$NEW_DRM/" "$CONF"
-    else
-        printf 'MEDIA_DRM_ID=%s\n' "$NEW_DRM" >> "$CONF"
-    fi
+    for KV in "MEDIA_DRM_ID=$NEW_DRM" "GAID=$NEW_GAID" "APP_SET_ID=$NEW_APPSET" "GSF_ID=$NEW_GSF" "STORAGE_GB=$NEW_STOR" "INSTALL_TIME=$INSTALL_TIME" "UPDATE_TIME=$UPDATE_TIME"; do
+        local K="${KV%%=*}"
+        if grep -q "^${K}=" "$CONF"; then
+            sed -i "s|^${K}=.*|${KV}|" "$CONF"
+        else
+            printf '%s\n' "$KV" >> "$CONF"
+        fi
+    done
     publish_profile "$PKG" "$ACT"
     am force-stop "$PKG" >/dev/null 2>&1
     airplane_on
@@ -782,13 +1258,18 @@ cmd_cleanup() {
     # 3. Clean root/cloud-phone scan bait folders & re-enforce storage isolation
     clean_sdcard_scan_bait
     harden_app_perms_and_stealth "$PKG"
+    if [ -f "$STORE/$PKG/meta.conf" ]; then
+        ACT_CL="$(sed -n 's/^ACTIVE=//p' "$STORE/$PKG/meta.conf" | head -n 1)"
+        [ -n "$ACT_CL" ] && [ -f "$STORE/$PKG/$ACT_CL/profile.conf" ] && apply_runtime_flags "$PKG" "$STORE/$PKG/$ACT_CL/profile.conf"
+    fi
+    sync_kernel_stealth_lists
     echo "CLEANED:$PKG:$CLEANED"
 }
 
 airplane_on() {
     settings put global airplane_mode_on 1 >/dev/null 2>&1
     am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1
-    sleep 1
+    sleep 0.4
 }
 
 airplane_off() {
@@ -840,7 +1321,7 @@ cmd_backup_tar() {
     local BASE_NAME="${PKG}-${TS}"
     local OUT_TAR="$BK_DIR/${BASE_NAME}.tar.gz"
     local OUT_JSON="$BK_DIR/${BASE_NAME}.json"
-    local STAGE="/data/local/tmp/stealth_bk_$$"
+    local STAGE="$STORE/.tmp_bk_$$"
     local DATA_REL="data/user/0/$PKG"
     local STAGE_APP="$STAGE/$DATA_REL"
     rm -rf "$STAGE"
@@ -863,12 +1344,17 @@ cmd_backup_tar() {
             mkdir -p "$STAGE_APP/.stealth_backup/ext_data"
             tar -cf - --exclude='cache/*' -C "/sdcard/Android/data/$PKG" . 2>/dev/null | tar -xf - -C "$STAGE_APP/.stealth_backup/ext_data" 2>/dev/null
         fi
-        if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null && [ -d "$KEYSTORE_DIR" ]; then
-            for kf in "$KEYSTORE_DIR/${UID_NUM}_"*; do
-                [ -e "$kf" ] || continue
-                mkdir -p "$STAGE_APP/.stealth_backup/keystore"
-                cp -f "$kf" "$STAGE_APP/.stealth_backup/keystore/" 2>/dev/null
-            done
+        if [ -n "$UID_NUM" ] && [ "$UID_NUM" -ge 10000 ] 2>/dev/null; then
+            if [ -d "$KEYSTORE_DIR" ]; then
+                for kf in "$KEYSTORE_DIR/${UID_NUM}_"*; do
+                    [ -e "$kf" ] || continue
+                    mkdir -p "$STAGE_APP/.stealth_backup/keystore"
+                    cp -f "$kf" "$STAGE_APP/.stealth_backup/keystore/" 2>/dev/null
+                done
+            fi
+            if [ -f "$KEYSTORE2_DB" ]; then
+                keystore2_export_uid "$UID_NUM" "$STAGE_APP/.stealth_backup/keystore/keystore2.sqlite"
+            fi
         fi
         for pat in $HIDDEN_PATS; do
             for f in /sdcard/$pat /sdcard/Download/$pat /sdcard/Documents/$pat /sdcard/Pictures/$pat /sdcard/DCIM/$pat; do
@@ -929,38 +1415,38 @@ cmd_backup_tar() {
     local BK_ROM="$(getprop ro.build.display.id 2>/dev/null)"
     [ -z "$BK_ROM" ] && BK_ROM="Android"
     local BK_HOST_REL="$(getprop ro.build.version.release 2>/dev/null)"
-    cat > "$OUT_JSON" << EOF
-{
-  "packageName": "$PKG",
-  "appName": "$PKG",
-  "versionName": "${BK_VERNAME:-unknown}",
-  "versionCode": ${BK_VERCODE:-0},
-  "backupDate": "$TS",
-  "notes": "$BK_NOTES_JSON",
-  "isMarked": $BK_IS_MARKED,
-  "markLabel": "$BK_MLABEL_JSON",
-  "markColor": "$BK_MCOLOR_JSON",
-  "profileName": "$PROF",
-  "includeSsaid": true,
-  "includeProp": false,
-  "BOARD": "$BK_BOARD",
-  "FINGERPRINT": "$BK_FP",
-  "BRAND": "$BK_BRAND",
-  "MODEL": "$BK_MODEL",
-  "RELEASE": "${BK_REL:-${BK_HOST_REL:-10}}",
-  "SDK": "${BK_SDK:-29}",
-  "BUILDID": "${BK_ID:-unknown}",
-  "INCREMENTAL": "${BK_INC:-unknown}",
-  "ANDROIDID": "$BK_SSAID",
-  "SOC_SERIAL": "$BK_SOC",
-  "ROM": "$BK_ROM",
-  "KERNEL": "$BK_KERNEL",
-  "ROOT": "None",
-  "MODULES": "None",
-  "OPERATOR": "",
-  "WIFI": ""
-}
-EOF
+    {
+        printf '{\n'
+        printf '  "packageName": "%s",\n' "$PKG"
+        printf '  "appName": "%s",\n' "$PKG"
+        printf '  "versionName": "%s",\n' "${BK_VERNAME:-unknown}"
+        printf '  "versionCode": %s,\n' "${BK_VERCODE:-0}"
+        printf '  "backupDate": "%s",\n' "$TS"
+        printf '  "notes": "%s",\n' "$BK_NOTES_JSON"
+        printf '  "isMarked": %s,\n' "$BK_IS_MARKED"
+        printf '  "markLabel": "%s",\n' "$BK_MLABEL_JSON"
+        printf '  "markColor": "%s",\n' "$BK_MCOLOR_JSON"
+        printf '  "profileName": "%s",\n' "$PROF"
+        printf '  "includeSsaid": true,\n'
+        printf '  "includeProp": false,\n'
+        printf '  "BOARD": "%s",\n' "$BK_BOARD"
+        printf '  "FINGERPRINT": "%s",\n' "$BK_FP"
+        printf '  "BRAND": "%s",\n' "$BK_BRAND"
+        printf '  "MODEL": "%s",\n' "$BK_MODEL"
+        printf '  "RELEASE": "%s",\n' "${BK_REL:-${BK_HOST_REL:-10}}"
+        printf '  "SDK": "%s",\n' "${BK_SDK:-29}"
+        printf '  "BUILDID": "%s",\n' "${BK_ID:-unknown}"
+        printf '  "INCREMENTAL": "%s",\n' "${BK_INC:-unknown}"
+        printf '  "ANDROIDID": "%s",\n' "$BK_SSAID"
+        printf '  "SOC_SERIAL": "%s",\n' "$BK_SOC"
+        printf '  "ROM": "%s",\n' "$BK_ROM"
+        printf '  "KERNEL": "%s",\n' "$BK_KERNEL"
+        printf '  "ROOT": "None",\n'
+        printf '  "MODULES": "None",\n'
+        printf '  "OPERATOR": "",\n'
+        printf '  "WIFI": ""\n'
+        printf '}\n'
+    } > "$OUT_JSON"
     airplane_off
     echo "BACKUP_OK:$OUT_TAR:$BK_SIZE"
 }
@@ -1053,14 +1539,14 @@ cmd_set_backup_meta() {
         { print }
         ' "$JF" > "$TMPJ" && mv -f "$TMPJ" "$JF"
     else
-        cat > "$JF" << EOF
-{
-  "notes": "$N_ESC",
-  "isMarked": $IS_MARKED,
-  "markLabel": "$L_ESC",
-  "markColor": "$C_ESC"
-}
-EOF
+        {
+            printf '{\n'
+            printf '  "notes": "%s",\n' "$N_ESC"
+            printf '  "isMarked": %s,\n' "$IS_MARKED"
+            printf '  "markLabel": "%s",\n' "$L_ESC"
+            printf '  "markColor": "%s"\n' "$C_ESC"
+            printf '}\n'
+        } > "$JF"
     fi
     echo "META_UPDATED:$JF"
 }
@@ -1101,7 +1587,7 @@ cmd_restore_tar() {
     APP_CTX="$(get_app_selinux_ctx "$PKG" "$UID_NUM")"
     save_app_selinux_ctx "$PKG" "$APP_CTX"
 
-    local STAGE="/data/local/tmp/stealth_rst_$$"
+    local STAGE="$STORE/.tmp_rst_$$"
     rm -rf "$STAGE"
     mkdir -p "$STAGE"
     tar -xzf "$TAR_PATH" -C "$STAGE" 2>/dev/null || {
@@ -1133,18 +1619,25 @@ cmd_restore_tar() {
             mv "$STAGE/ext_data" "/sdcard/Android/data/$PKG"
             restorecon -R "/sdcard/Android/data/$PKG" >/dev/null 2>&1
         fi
-        if [ -d "$STAGE/keystore" ] && [ -d "$KEYSTORE_DIR" ]; then
-            rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-            for kf in "$STAGE/keystore/"*; do
-                [ -f "$kf" ] || continue
-                local KBN="$(basename "$kf")"
-                local KSUF="${KBN#*_}"
-                [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
-                cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
-            done
-            chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-            chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-            restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+        if [ -d "$STAGE/keystore" ]; then
+            if [ -d "$KEYSTORE_DIR" ]; then
+                rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                for kf in "$STAGE/keystore/"*; do
+                    [ -f "$kf" ] || continue
+                    local KBN="$(basename "$kf")"
+                    [ "$KBN" = "keystore2.sqlite" ] && continue
+                    local KSUF="${KBN#*_}"
+                    [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
+                    cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
+                done
+                chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+            fi
+            if [ -f "$KEYSTORE2_DB" ] && [ -f "$STAGE/keystore/keystore2.sqlite" ]; then
+                keystore2_delete_uid "$UID_NUM"
+                keystore2_import_uid "$UID_NUM" "$STAGE/keystore/keystore2.sqlite"
+            fi
         fi
         if [ -d "$STAGE/sdcard_hidden" ]; then
             (cd "$STAGE/sdcard_hidden" && find . -mindepth 1 -maxdepth 3 | while read -r item; do
@@ -1184,18 +1677,25 @@ cmd_restore_tar() {
                 mv "$SB/ext_data" "/sdcard/Android/data/$PKG"
                 restorecon -R "/sdcard/Android/data/$PKG" >/dev/null 2>&1
             fi
-            if [ -d "$SB/keystore" ] && [ -d "$KEYSTORE_DIR" ]; then
-                rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-                for kf in "$SB/keystore/"*; do
-                    [ -f "$kf" ] || continue
-                    local KBN="$(basename "$kf")"
-                    local KSUF="${KBN#*_}"
-                    [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
-                    cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
-                done
-                chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-                chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
-                restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+            if [ -d "$SB/keystore" ]; then
+                if [ -d "$KEYSTORE_DIR" ]; then
+                    rm -f "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                    for kf in "$SB/keystore/"*; do
+                        [ -f "$kf" ] || continue
+                        local KBN="$(basename "$kf")"
+                        [ "$KBN" = "keystore2.sqlite" ] && continue
+                        local KSUF="${KBN#*_}"
+                        [ "$KSUF" = "$KBN" ] && KSUF="$KBN"
+                        cp -f "$kf" "$KEYSTORE_DIR/${UID_NUM}_${KSUF}" 2>/dev/null
+                    done
+                    chown 1017:1017 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                    chmod 600 "$KEYSTORE_DIR/${UID_NUM}_"* 2>/dev/null
+                    restorecon "$KEYSTORE_DIR/${UID_NUM}_"* >/dev/null 2>&1
+                fi
+                if [ -f "$KEYSTORE2_DB" ] && [ -f "$SB/keystore/keystore2.sqlite" ]; then
+                    keystore2_delete_uid "$UID_NUM"
+                    keystore2_import_uid "$UID_NUM" "$SB/keystore/keystore2.sqlite"
+                fi
             fi
             if [ -d "$SB/sdcard_hidden" ]; then
                 (cd "$SB/sdcard_hidden" && find . -mindepth 1 -maxdepth 3 | while read -r item; do
@@ -1256,8 +1756,9 @@ cmd_restore_tar() {
     done
 
     clean_sdcard_scan_bait
-    harden_app_perms_and_stealth "$PKG"
+    apply_storage_isolation "$PKG" 1 1
     publish_profile "$PKG" "$TARGET"
+    sync_kernel_stealth_lists
     airplane_off
     echo "RESTORE_OK:$PKG:$TARGET:$(basename "$TAR_PATH")"
 }
