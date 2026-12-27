@@ -9,7 +9,9 @@
 
 long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg);
 long rom_stealth_get_sprop_prctl(unsigned long ubuf, unsigned long ulen);
-long rom_stealth_get_uptime_off_prctl(unsigned long uout);
+long rom_stealth_get_uptime_off_prctl(unsigned long uout, unsigned long uflags);
+u64 rom_stealth_get_boottime_off_for_clock(int which_clock);
+extern int rom_stealth_boottime_hook_present;
 bool rom_stealth_is_hide_dev_current(void);
 bool rom_stealth_is_hide_applist_current(void);
 bool rom_stealth_is_strict_applist_current(void);
@@ -21,6 +23,10 @@ bool rom_stealth_is_hidden_map_file(struct file *file);
 bool rom_stealth_is_blocked_name(const char __user *filename);
 bool rom_stealth_is_blocked_kpath(const char *path);
 int rom_stealth_check_open_path(const char __user *filename, int flags);
+bool rom_stealth_is_matching_oem_name(const char __user *filename);
+bool rom_stealth_is_matching_oem_kpath(const char *path);
+void rom_stealth_fill_oem_kstat(struct kstat *stat);
+struct file *rom_stealth_open_oem_marker_file(const char *path);
 void rom_stealth_adjust_statfs(const char __user *pathname, struct kstatfs *st);
 struct file *rom_stealth_maybe_wrap_prop_file(struct file *orig);
 

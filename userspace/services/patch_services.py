@@ -35,7 +35,9 @@ SETTINGS_PROVIDER_HELPERS = """    private static boolean isStealthDevSettingKey
                 || "verifier_verify_adb_installs".equals(name)
                 || "mock_location".equals(name)
                 || "mock_location_app".equals(name)
-                || "usb_mass_storage_enabled".equals(name);
+                || "usb_mass_storage_enabled".equals(name)
+                || "volume_music_remote_submix".equals(name)
+                || name.startsWith("volume_music_remote_submix_");
     }
 
     private static boolean isStealthMockSettingKey(String name) {
@@ -58,7 +60,9 @@ SETTINGS_PROVIDER_HELPERS = """    private static boolean isStealthDevSettingKey
     }
 
     private static boolean isStealthAbsentDevKey(String name) {
-        return "verifier_verify_adb_installs".equals(name);
+        return "verifier_verify_adb_installs".equals(name)
+                || (name != null && ("volume_music_remote_submix".equals(name)
+                        || name.startsWith("volume_music_remote_submix_")));
     }
 
     private static String getStealthSpoofValue(String name) {
@@ -928,7 +932,7 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
     res.append(apply_anchor_variants(
         ams,
         "services.AMS.usb_sanitize",
-        "android.hardware.usb.action.USB_STATE",
+        "android.intent.action.BATTERY_CHANGED",
         [
             (
                 "aosp10..13-registerReceiver-sticky",
@@ -938,11 +942,18 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
             if (isUidInRomStealthHideDev(stealthUid)) {
                 for (int si = 0; si < allSticky.size(); si++) {
                     Intent st = allSticky.get(si);
-                    if (st != null && "android.hardware.usb.action.USB_STATE".equals(st.getAction())) {
+                    if (st == null) continue;
+                    final String stAct = st.getAction();
+                    if ("android.hardware.usb.action.USB_STATE".equals(stAct)) {
                         Intent clean = new Intent(st);
                         clean.putExtra("adb", false);
                         clean.putExtra("connected", false);
                         clean.putExtra("configured", false);
+                        allSticky.set(si, clean);
+                    } else if ("android.intent.action.BATTERY_CHANGED".equals(stAct)
+                            && st.getIntExtra("plugged", 0) == 2) {
+                        Intent clean = new Intent(st);
+                        clean.putExtra("plugged", 1);
                         allSticky.set(si, clean);
                     }
                 }
@@ -952,6 +963,30 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
         Intent sticky = allSticky != null ? allSticky.get(0) : null;""",
             ),
             (
+                "aosp10..13-registerReceiver-sticky-upgrade",
+                """                    if (st != null && "android.hardware.usb.action.USB_STATE".equals(st.getAction())) {
+                        Intent clean = new Intent(st);
+                        clean.putExtra("adb", false);
+                        clean.putExtra("connected", false);
+                        clean.putExtra("configured", false);
+                        allSticky.set(si, clean);
+                    }""",
+                """                    if (st == null) continue;
+                    final String stAct = st.getAction();
+                    if ("android.hardware.usb.action.USB_STATE".equals(stAct)) {
+                        Intent clean = new Intent(st);
+                        clean.putExtra("adb", false);
+                        clean.putExtra("connected", false);
+                        clean.putExtra("configured", false);
+                        allSticky.set(si, clean);
+                    } else if ("android.intent.action.BATTERY_CHANGED".equals(stAct)
+                            && st.getIntExtra("plugged", 0) == 2) {
+                        Intent clean = new Intent(st);
+                        clean.putExtra("plugged", 1);
+                        allSticky.set(si, clean);
+                    }""",
+            ),
+            (
                 "aosp14+-registerReceiver-sticky-broadcast",
                 "        // The first sticky in the list is returned directly back to the client.\n        Intent sticky = allSticky != null ? allSticky.get(0).intent : null;",
                 """        if (allSticky != null && !allSticky.isEmpty()) {
@@ -959,12 +994,20 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
             if (isUidInRomStealthHideDev(stealthUid)) {
                 for (int si = 0; si < allSticky.size(); si++) {
                     StickyBroadcast sb = allSticky.get(si);
-                    if (sb != null && sb.intent != null
-                            && "android.hardware.usb.action.USB_STATE".equals(sb.intent.getAction())) {
+                    if (sb == null || sb.intent == null) continue;
+                    final String stAct = sb.intent.getAction();
+                    if ("android.hardware.usb.action.USB_STATE".equals(stAct)) {
                         Intent clean = new Intent(sb.intent);
                         clean.putExtra("adb", false);
                         clean.putExtra("connected", false);
                         clean.putExtra("configured", false);
+                        allSticky.set(si, StickyBroadcast.create(
+                                clean, sb.deferUntilActive, sb.originalCallingUid,
+                                sb.originalCallingAppProcessState));
+                    } else if ("android.intent.action.BATTERY_CHANGED".equals(stAct)
+                            && sb.intent.getIntExtra("plugged", 0) == 2) {
+                        Intent clean = new Intent(sb.intent);
+                        clean.putExtra("plugged", 1);
                         allSticky.set(si, StickyBroadcast.create(
                                 clean, sb.deferUntilActive, sb.originalCallingUid,
                                 sb.originalCallingAppProcessState));
@@ -974,6 +1017,37 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
         }
         // The first sticky in the list is returned directly back to the client.
         Intent sticky = allSticky != null ? allSticky.get(0).intent : null;""",
+            ),
+            (
+                "aosp14+-registerReceiver-sticky-broadcast-upgrade",
+                """                    if (sb != null && sb.intent != null
+                            && "android.hardware.usb.action.USB_STATE".equals(sb.intent.getAction())) {
+                        Intent clean = new Intent(sb.intent);
+                        clean.putExtra("adb", false);
+                        clean.putExtra("connected", false);
+                        clean.putExtra("configured", false);
+                        allSticky.set(si, StickyBroadcast.create(
+                                clean, sb.deferUntilActive, sb.originalCallingUid,
+                                sb.originalCallingAppProcessState));
+                    }""",
+                """                    if (sb == null || sb.intent == null) continue;
+                    final String stAct = sb.intent.getAction();
+                    if ("android.hardware.usb.action.USB_STATE".equals(stAct)) {
+                        Intent clean = new Intent(sb.intent);
+                        clean.putExtra("adb", false);
+                        clean.putExtra("connected", false);
+                        clean.putExtra("configured", false);
+                        allSticky.set(si, StickyBroadcast.create(
+                                clean, sb.deferUntilActive, sb.originalCallingUid,
+                                sb.originalCallingAppProcessState));
+                    } else if ("android.intent.action.BATTERY_CHANGED".equals(stAct)
+                            && sb.intent.getIntExtra("plugged", 0) == 2) {
+                        Intent clean = new Intent(sb.intent);
+                        clean.putExtra("plugged", 1);
+                        allSticky.set(si, StickyBroadcast.create(
+                                clean, sb.deferUntilActive, sb.originalCallingUid,
+                                sb.originalCallingAppProcessState));
+                    }""",
             ),
         ],
         dry_run=dry_run,
@@ -1027,7 +1101,7 @@ def audit_services(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java", "services.SettingsProvider.hide_dev", "isStealthAbsentDevKey"),
         audit_marker(fwb / "packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java", "services.SettingsProvider.mock", "isStealthMockSettingKey"),
         audit_marker(fwb / "services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java", "services.A11y", "shouldHideAccessibilityForCaller"),
-        audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.usb_sanitize", "android.hardware.usb.action.USB_STATE"),
+        audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.usb_sanitize", "android.intent.action.BATTERY_CHANGED"),
         audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.kernel_sync", "refreshRomStealthKernelUids"),
         audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.iso_storage", "KEY_ISO_STORAGE_APPS"),
         audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.strict_applist", "KEY_STRICT_APPLIST_APPS"),

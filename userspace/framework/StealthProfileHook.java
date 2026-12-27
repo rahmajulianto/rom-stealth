@@ -31,6 +31,8 @@ public final class StealthProfileHook {
     private static volatile boolean sIsolateGoogleAccounts = true;
     private static volatile boolean sIsolateCustomTabs = false;
     private static volatile boolean sIsolateStorage = true;
+    private static volatile boolean sClipGuard = true;
+    private static volatile android.content.ClipData sLocalClip = null;
     private static volatile long sUptimeOffSec = 0L;
     private static volatile long sInstallTimeMs = 0L;
     private static volatile long sUpdateTimeMs = 0L;
@@ -89,25 +91,138 @@ public final class StealthProfileHook {
         return sEnrolled && !sStock;
     }
 
+    public static String getActivePackageName() {
+        return sActivePkg;
+    }
+
+    public static boolean shouldStrictFilterApps() {
+        return sEnrolled && sStrictApplist && isUserAppProcess();
+    }
+
+    public static boolean shouldBlockClipboard() {
+        return sEnrolled && sClipGuard && isUserAppProcess();
+    }
+
+    public static void onSetPrimaryClip(android.content.ClipData clip) {
+        if (shouldBlockClipboard()) {
+            sLocalClip = clip;
+        }
+    }
+
+    public static android.content.ClipData getLocalClip() {
+        return sLocalClip;
+    }
+
+    public static android.content.ClipDescription getLocalClipDescription() {
+        android.content.ClipData c = sLocalClip;
+        return (c != null) ? c.getDescription() : null;
+    }
+
+    public static boolean hasLocalClip() {
+        return sLocalClip != null;
+    }
+
+    public static java.util.List<android.app.ActivityManager.RunningTaskInfo> filterRunningTasks(
+            java.util.List<android.app.ActivityManager.RunningTaskInfo> orig) {
+        if (!shouldStrictFilterApps() || orig == null || orig.isEmpty()) {
+            return orig;
+        }
+        java.util.ArrayList<android.app.ActivityManager.RunningTaskInfo> out = new java.util.ArrayList<>();
+        for (android.app.ActivityManager.RunningTaskInfo t : orig) {
+            if (t == null) continue;
+            String basePkg = (t.baseActivity != null) ? t.baseActivity.getPackageName() : null;
+            String topPkg = (t.topActivity != null) ? t.topActivity.getPackageName() : null;
+            if (sActivePkg != null && (sActivePkg.equals(basePkg) || sActivePkg.equals(topPkg))) {
+                out.add(t);
+            }
+        }
+        return out;
+    }
+
+    public static java.util.List<android.app.ActivityManager.RunningAppProcessInfo> filterRunningAppProcesses(
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> orig) {
+        if (!shouldStrictFilterApps() || orig == null || orig.isEmpty()) {
+            return orig;
+        }
+        int myUid = Process.myUid();
+        java.util.ArrayList<android.app.ActivityManager.RunningAppProcessInfo> out = new java.util.ArrayList<>();
+        for (android.app.ActivityManager.RunningAppProcessInfo p : orig) {
+            if (p != null && p.uid == myUid) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    public static java.util.List<android.view.inputmethod.InputMethodInfo> filterInputMethodList(
+            java.util.List<android.view.inputmethod.InputMethodInfo> orig) {
+        if (!shouldStrictFilterApps() || orig == null || orig.isEmpty()) {
+            return orig;
+        }
+        java.util.ArrayList<android.view.inputmethod.InputMethodInfo> out = new java.util.ArrayList<>();
+        for (android.view.inputmethod.InputMethodInfo imi : orig) {
+            if (imi == null) continue;
+            String pkg = imi.getPackageName();
+            boolean isSys = false;
+            try {
+                android.content.pm.ServiceInfo si = imi.getServiceInfo();
+                if (si != null && si.applicationInfo != null
+                        && (si.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                    isSys = true;
+                }
+            } catch (Throwable ignored) {}
+            if (isSys
+                    || "com.google.android.inputmethod.latin".equals(pkg)
+                    || "com.android.inputmethod.latin".equals(pkg)
+                    || (sActivePkg != null && sActivePkg.equals(pkg))) {
+                out.add(imi);
+            }
+        }
+        return out;
+    }
+
+    public static android.media.AudioDeviceInfo[] filterAudioDevices(android.media.AudioDeviceInfo[] orig) {
+        if (!sEnrolled || !isUserAppProcess() || orig == null || orig.length == 0) {
+            return orig;
+        }
+        boolean hasSubmix = false;
+        for (android.media.AudioDeviceInfo d : orig) {
+            if (d != null && d.getType() == android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+                hasSubmix = true;
+                break;
+            }
+        }
+        if (!hasSubmix) {
+            return orig;
+        }
+        java.util.ArrayList<android.media.AudioDeviceInfo> out = new java.util.ArrayList<>(orig.length);
+        for (android.media.AudioDeviceInfo d : orig) {
+            if (d != null && d.getType() != android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+                out.add(d);
+            }
+        }
+        return out.toArray(new android.media.AudioDeviceInfo[out.size()]);
+    }
+
     public static String getActiveSsaid() {
         return sEnrolled ? sSsaid : null;
     }
 
     public static String getSpoofedSerial() {
-        return (sEnrolled && !sStock && !TextUtils.isEmpty(sSerial)) ? sSerial : null;
+        return (sEnrolled && !TextUtils.isEmpty(sSerial)) ? sSerial : null;
     }
 
     public static String getSpoofedImei(int slotIndex) {
-        if (!sEnrolled || sStock) return null;
+        if (!sEnrolled) return null;
         return (slotIndex == 1 && sImei1 != null) ? sImei1 : sImei0;
     }
 
     public static String getSpoofedSimSerial() {
-        return (sEnrolled && !sStock) ? sSimSerial : null;
+        return sEnrolled ? sSimSerial : null;
     }
 
     public static String getSpoofedSubscriberId() {
-        return (sEnrolled && !sStock) ? sSubscriberId : null;
+        return sEnrolled ? sSubscriberId : null;
     }
 
     public static String getSpoofedLine1Number() {
@@ -167,7 +282,7 @@ public final class StealthProfileHook {
     }
 
     public static String getSpoofedDrmPropertyString(String propertyName, String orig) {
-        if (!sEnrolled || sStock || propertyName == null) return orig;
+        if (!sEnrolled || propertyName == null) return orig;
         if ("securityLevel".equals(propertyName)) return "L1";
         return orig;
     }
@@ -197,8 +312,33 @@ public final class StealthProfileHook {
         return orig;
     }
 
+    public static Object spoofInstallSourceInfo(String targetPkg, Object orig) {
+        String inst = getSpoofedInstallerPackageName(targetPkg, null);
+        if (inst == null || orig == null) {
+            return orig;
+        }
+        try {
+            Class<?> cls = orig.getClass();
+            for (java.lang.reflect.Constructor<?> ctor : cls.getDeclaredConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length == 4 && pt[0] == String.class && pt[2] == String.class && pt[3] == String.class) {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(inst, null, inst, inst);
+                }
+            }
+            for (java.lang.reflect.Constructor<?> ctor : cls.getDeclaredConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length == 6 && pt[0] == String.class && pt[2] == String.class && pt[3] == String.class && pt[4] == String.class && pt[5] == int.class) {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(inst, null, inst, inst, null, Integer.valueOf(2));
+                }
+            }
+        } catch (Throwable ignored) {}
+        return orig;
+    }
+
     public static boolean shouldIsolateScans() {
-        return sEnrolled && !sStock;
+        return sEnrolled && isUserAppProcess();
     }
 
     public static boolean shouldForceDeviceSecure() {
@@ -473,7 +613,62 @@ public final class StealthProfileHook {
         if (sOemOtaCertsPath != null && path.equals("/system/etc/security/otacerts.zip")) {
             return sOemOtaCertsPath;
         }
+        if (!sStock && !TextUtils.isEmpty(sTargetBrandLow)) {
+            String oemGroup = oemGroupForMarkerPath(path);
+            if (oemGroup != null) {
+                if (brandMatchesOemGroup(sTargetBrandLow, oemGroup)) {
+                    return path.endsWith(".jar") ? "/system/framework/framework.jar" : "/system/lib/libc.so";
+                }
+                return BLOCK_PATH;
+            }
+        }
         return null;
+    }
+
+    private static String oemGroupForMarkerPath(String path) {
+        if ("/system/framework/com.samsung.device.jar".equals(path) ||
+                "/system/lib/libsamsungvad.so".equals(path)) {
+            return "samsung";
+        }
+        if ("/system/framework/oppo-framework.jar".equals(path) ||
+                "/system/framework/oplus-framework.jar".equals(path) ||
+                "/system/lib/liboppographic.so".equals(path) ||
+                "/system/lib/lib_oplus_security.so".equals(path)) {
+            return "oplus";
+        }
+        if ("/system/framework/miuisystem.jar".equals(path) ||
+                "/system/framework/miui-framework.jar".equals(path) ||
+                "/system/lib/miui_security.so".equals(path) ||
+                "/system/lib/libmiui_security.so".equals(path)) {
+            return "xiaomi";
+        }
+        if ("/system/framework/vivo-framework.jar".equals(path) ||
+                "/system/lib/libvivo_runtime.so".equals(path)) {
+            return "vivo";
+        }
+        if ("/system/framework/com.motorola.frameworks.core.addon.jar".equals(path) ||
+                "/system/lib/motorola.hardware.vibrator@1.0.so".equals(path)) {
+            return "motorola";
+        }
+        if ("/system/framework/hwframework.jar".equals(path) ||
+                "/system/lib/libmedia_jni.huawei.so".equals(path)) {
+            return "huawei";
+        }
+        return null;
+    }
+
+    private static boolean brandMatchesOemGroup(String brandLow, String group) {
+        if ("samsung".equals(group)) return "samsung".equals(brandLow);
+        if ("oplus".equals(group)) {
+            return "oppo".equals(brandLow) || "realme".equals(brandLow) || "oneplus".equals(brandLow);
+        }
+        if ("xiaomi".equals(group)) {
+            return "xiaomi".equals(brandLow) || "redmi".equals(brandLow) || "poco".equals(brandLow);
+        }
+        if ("vivo".equals(group)) return "vivo".equals(brandLow) || "iqoo".equals(brandLow);
+        if ("motorola".equals(group)) return "motorola".equals(brandLow) || "moto".equals(brandLow);
+        if ("huawei".equals(group)) return "huawei".equals(brandLow) || "honor".equals(brandLow);
+        return false;
     }
 
     public static String filterSettingForCallingUid(String name, String value) {
@@ -498,6 +693,10 @@ public final class StealthProfileHook {
         }
         if ("mock_location_app".equals(name)) {
             return "";
+        }
+        if ("volume_music_remote_submix".equals(name) ||
+            name.startsWith("volume_music_remote_submix_")) {
+            return null;
         }
         return value;
     }
@@ -543,6 +742,52 @@ public final class StealthProfileHook {
             return "user";
         }
         return orig;
+    }
+
+    public static int filterSystemPropertyInt(String key, int def, int orig) {
+        if (!sEnrolled || !isUserAppProcess() || key == null) {
+            return orig;
+        }
+        String v = filterSystemProperty(key, null);
+        if (v == null) return orig;
+        if (v.isEmpty()) return def;
+        try {
+            return Integer.decode(v);
+        } catch (Throwable ignored) {
+            return def;
+        }
+    }
+
+    public static long filterSystemPropertyLong(String key, long def, long orig) {
+        if (!sEnrolled || !isUserAppProcess() || key == null) {
+            return orig;
+        }
+        String v = filterSystemProperty(key, null);
+        if (v == null) return orig;
+        if (v.isEmpty()) return def;
+        try {
+            return Long.decode(v);
+        } catch (Throwable ignored) {
+            return def;
+        }
+    }
+
+    public static boolean filterSystemPropertyBoolean(String key, boolean def, boolean orig) {
+        if (!sEnrolled || !isUserAppProcess() || key == null) {
+            return orig;
+        }
+        String v = filterSystemProperty(key, null);
+        if (v == null) return orig;
+        if (v.isEmpty()) return def;
+        if ("1".equals(v) || "y".equalsIgnoreCase(v) || "yes".equalsIgnoreCase(v)
+                || "true".equalsIgnoreCase(v) || "on".equalsIgnoreCase(v)) {
+            return true;
+        }
+        if ("0".equals(v) || "n".equalsIgnoreCase(v) || "no".equalsIgnoreCase(v)
+                || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v)) {
+            return false;
+        }
+        return def;
     }
 
     private static boolean isGoogleAccountType(String type) {
@@ -1122,15 +1367,41 @@ public final class StealthProfileHook {
         }
     }
 
-    private static String computeRadioForBrand(String bLow, String device) {
-        if ("samsung".equals(bLow)) return "A556EXXU1AXB1,A556EXXU1AXB1";
-        if ("google".equals(bLow)) return "g5300q-230927-231109-B-11085199";
-        if ("oppo".equals(bLow) || "realme".equals(bLow) || "oneplus".equals(bLow)) {
-            return "Q_V1_P14,Q_V1_P14";
+    private static String computeBaseband(String bLow, String platform) {
+        if ("gs101".equals(platform) || "google".equals(bLow)) {
+            return "g5123b-102855-230614-B-10339972";
         }
-        if ("vivo".equals(bLow) || "iqoo".equals(bLow)) return "MPSS.HI.4.3.c2-00112";
-        if ("huawei".equals(bLow) || "honor".equals(bLow)) return "21C20B369S000C000";
-        return null;
+        if ("mt6877".equals(platform)) {
+            return "MOLY.NR15.R3.MP.V118.P12,MOLY.NR15.R3.MP.V118.P12";
+        }
+        if ("kirin990".equals(platform) || "huawei".equals(bLow) || "honor".equals(bLow)) {
+            return "21C20B369S000C000,21C20B369S000C000";
+        }
+        if ("sm6150".equals(platform)) {
+            return "MPSS.AT.4.3.c2-00084-SM6150_GEN_PACK-1,MPSS.AT.4.3.c2-00084-SM6150_GEN_PACK-1";
+        }
+        if ("taro".equals(platform) || "samsung".equals(bLow)) {
+            return "S901EXXU4CWG5,S901EXXU4CWG5";
+        }
+        return "MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1,MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1";
+    }
+
+    private static String computeSecurityPatchForRelease(String rel) {
+        int major = 10;
+        if (!TextUtils.isEmpty(rel)) {
+            int dot = rel.indexOf('.');
+            String majStr = (dot > 0) ? rel.substring(0, dot) : rel;
+            try {
+                major = Integer.parseInt(majStr);
+            } catch (Throwable ignored) {}
+        }
+        if (major >= 14) return "2024-03-05";
+        if (major == 13) return "2023-04-05";
+        if (major == 12) return "2022-04-05";
+        if (major == 11) return "2021-04-05";
+        if (major == 10) return "2020-05-05";
+        if (major == 9) return "2019-05-05";
+        return "2020-05-05";
     }
 
     private static void writeFallbackSpoofBuildProp(String confPath) {
@@ -1138,6 +1409,11 @@ public final class StealthProfileHook {
             int sl = confPath.lastIndexOf('/');
             if (sl <= 0) return;
             String outPath = confPath.substring(0, sl + 1) + ".stealth_sprop";
+            File existing = new File(outPath);
+            if (existing.exists() && existing.length() > 0) {
+                sSpoofBuildPropPath = outPath;
+                return;
+            }
             StringBuilder sb = new StringBuilder(4096);
             synchronized (sProps) {
                 for (Map.Entry<String, String> e : sProps.entrySet()) {
@@ -1163,6 +1439,17 @@ public final class StealthProfileHook {
         String confPath = "/data/data/" + packageName + "/.stealth_profile.conf";
         File cf = new File(confPath);
         if (!cf.exists() || !cf.canRead()) {
+            // Isolated AppZygote / isolatedProcess services (UID 90000-99999) cannot read /data/data/<pkg>/
+            // directly. Keep safe stock defensive stealth active so Display/Settings/Location/USB checks stay clean.
+            if (Process.isIsolated()) {
+                sEnrolled = true;
+                sStock = true;
+                sHideApplist = true;
+                sStrictApplist = true;
+                sHideMock = true;
+                sClipGuard = true;
+                sIsolateStorage = true;
+            }
             return;
         }
         Map<String, String> map = new HashMap<>();
@@ -1184,6 +1471,7 @@ public final class StealthProfileHook {
         sHideApplist = "1".equals(map.get("HIDE_APPS")) || "1".equals(map.get("HIDE_APPLIST"));
         sStrictApplist = !"0".equals(map.get("STRICT_APPLIST"));
         sHideMock = !"0".equals(map.get("HIDE_MOCK"));
+        sClipGuard = !"0".equals(map.get("CLIP_GUARD"));
         sIsolateGoogleAccounts = !"0".equals(map.get("ISOLATE_GOOGLE"));
         sIsolateCustomTabs = "1".equals(map.get("ISOLATE_CUSTOM_TABS"));
         sIsolateStorage = !"0".equals(map.get("STORAGE_ISOLATION"));
@@ -1198,11 +1486,21 @@ public final class StealthProfileHook {
             sInstallerPkg = instPkg;
         }
 
-        // Always isolate per-profile software & Google identifiers in BOTH stock and spoofed modes
+        // Always isolate per-profile software, hardware & Google identifiers in BOTH stock and spoofed modes
         String serialCfg = map.get("SERIAL");
         String bootHexCfg = map.get("BOOT_ID");
         String idSeed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (serialCfg != null ? serialCfg : packageName);
         sProfileSeed = idSeed;
+        if (!TextUtils.isEmpty(serialCfg)) {
+            sSerial = serialCfg;
+        }
+        String stockBrandLow = !TextUtils.isEmpty(Build.BRAND)
+                ? Build.BRAND.toLowerCase(java.util.Locale.US) : "";
+        String stockTac = computeTacForBrand(stockBrandLow);
+        sImei0 = buildLuhnImei(stockTac, idSeed, 1);
+        sImei1 = buildLuhnImei(stockTac, idSeed, 2);
+        sSimSerial = buildNumericId("896210", 19, idSeed, 3);
+        sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
         String gaidCfg = map.get("GAID");
         sGaid = !TextUtils.isEmpty(gaidCfg) ? gaidCfg : buildDeterministicUuidV4(idSeed, "rom_stealth_gaid");
         String appSetCfg = map.get("APP_SET_ID");
@@ -1254,7 +1552,8 @@ public final class StealthProfileHook {
         sSubscriberId = buildNumericId("51010", 15, idSeed, 4);
         sSpoofedModel = !TextUtils.isEmpty(model) ? model : null;
         sSpoofedMfg = !TextUtils.isEmpty(mfg) ? mfg : brand;
-        sRadioVersion = computeRadioForBrand(bLow, device);
+        String coherentBaseband = computeBaseband(bLow, platform);
+        sRadioVersion = coherentBaseband;
 
         synchronized (sProps) {
             if (!TextUtils.isEmpty(brand)) {
@@ -1270,10 +1569,17 @@ public final class StealthProfileHook {
                     bUser = "dpi";
                     putProp("ro.boot.warranty_bit", "0");
                     putProp("ro.warranty_bit", "0");
+                    putProp("ro.vendor.boot.warranty_bit", "0");
+                    putProp("ro.vendor.warranty_bit", "0");
                 } else if ("xiaomi".equals(bLow) || "redmi".equals(bLow) || "poco".equals(bLow)) {
                     bUser = "builder";
-                } else if ("oppo".equals(bLow) || "realme".equals(bLow) || "oneplus".equals(bLow)) {
+                } else if ("realme".equals(bLow)) {
                     bUser = "root";
+                    putProp("ro.boot.realme.lockstate", "1");
+                    putProp("ro.boot.realmebootstate", "green");
+                } else if ("oppo".equals(bLow) || "oneplus".equals(bLow)) {
+                    bUser = "root";
+                    putProp("ro.is_ever_orange", "0");
                 }
                 setBuildField(Build.class, "USER", bUser);
                 putProp("ro.build.user", bUser);
@@ -1335,15 +1641,9 @@ public final class StealthProfileHook {
             }
             if (!TextUtils.isEmpty(platform)) {
                 putProp("ro.board.platform", platform);
-                if ("gs101".equals(platform)) {
-                    putProp("gsm.version.baseband", "g5123b-102855-230614-B-10339972");
-                } else if ("mt6877".equals(platform)) {
-                    putProp("gsm.version.baseband", "MOLY.NR15.R3.MP.V118.P12,MOLY.NR15.R3.MP.V118.P12");
-                } else if ("kirin990".equals(platform)) {
-                    putProp("gsm.version.baseband", "21C20B369S000C000,21C20B369S000C000");
-                } else {
-                    putProp("gsm.version.baseband", "MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1,MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1");
-                }
+            }
+            if (!TextUtils.isEmpty(coherentBaseband)) {
+                putProp("gsm.version.baseband", coherentBaseband);
             }
             if (!TextUtils.isEmpty(hardware)) {
                 setBuildField(Build.class, "HARDWARE", hardware);
@@ -1446,7 +1746,24 @@ public final class StealthProfileHook {
                 putProp("ro.odm.build.date.utc", utcStr);
                 putProp("ro.system_ext.build.date.utc", utcStr);
                 putProp("ro.bootimage.build.date.utc", utcStr);
+                String secPatch = map.get("SECURITY_PATCH");
+                if (TextUtils.isEmpty(secPatch)) {
+                    secPatch = computeSecurityPatchForRelease(rel);
+                }
+                if (!TextUtils.isEmpty(secPatch)) {
+                    setBuildField(Build.VERSION.class, "SECURITY_PATCH", secPatch);
+                    putProp("ro.build.version.security_patch", secPatch);
+                    putProp("ro.vendor.build.security_patch", secPatch);
+                }
             }
+            putProp("ro.crypto.state", "encrypted");
+            putProp("ro.oem_unlock_supported", "0");
+            putProp("sys.oem_unlock_allowed", "0");
+            putProp("ro.boot.verifiedbootstate", "green");
+            putProp("ro.boot.veritymode", "enforcing");
+            putProp("ro.boot.flash.locked", "1");
+            putProp("ro.boot.vbmeta.device_state", "locked");
+            putProp("vendor.boot.vbmeta.device_state", "locked");
             setBuildField(Build.class, "TYPE", "user");
             setBuildField(Build.class, "TAGS", "release-keys");
         }

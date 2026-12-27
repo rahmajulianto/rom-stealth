@@ -45,6 +45,9 @@
 #ifndef __NR_clock_gettime
 #define __NR_clock_gettime 113
 #endif
+#ifndef __NR_prctl
+#define __NR_prctl 167
+#endif
 #define STEALTH_NR_FSTATAT __NR_newfstatat
 #define STEALTH_LD_PRELOAD_STR "LD_PRELOAD=/system/lib64/libandroid_prop_compat.so"
 #elif defined(__arm__)
@@ -55,6 +58,9 @@
 #endif
 #ifndef __NR_clock_gettime
 #define __NR_clock_gettime 263
+#endif
+#ifndef __NR_prctl
+#define __NR_prctl 172
 #endif
 #define STEALTH_LD_PRELOAD_STR "LD_PRELOAD=/system/lib/libandroid_prop_compat.so"
 #else
@@ -89,6 +95,7 @@ static bool g_is_stock = false;
 static bool g_isolate_storage = true;
 static long long g_build_utc = 0;
 static long long g_uptime_off_sec = 0;
+static bool g_kernel_shifts_boottime = false;
 static bool g_mediadrm_hooked = false;
 static bool g_has_media_drm_id = false;
 static uint8_t g_media_drm_id[32];
@@ -1207,7 +1214,7 @@ static int hook_uname(struct utsname *buf) {
 
 static int hook_clock_gettime(clockid_t clk_id, struct timespec *tp) {
     long ret = stealth_raw_syscall6(__NR_clock_gettime, (long)clk_id, (long)tp, 0, 0, 0, 0);
-    if (ret == 0 && tp != NULL && g_uptime_off_sec > 0) {
+    if (ret == 0 && tp != NULL && !g_kernel_shifts_boottime && g_uptime_off_sec > 0) {
         if (clk_id == CLOCK_BOOTTIME
 #ifdef CLOCK_BOOTTIME_ALARM
             || clk_id == CLOCK_BOOTTIME_ALARM
@@ -1294,6 +1301,12 @@ int stealth_prop_init(const char *conf_path) {
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
+    }
+    {
+        uint64_t koff = 0;
+        uint32_t kflags = 0;
+        long pr = stealth_raw_syscall6(__NR_prctl, (long)0x53544C52UL, (long)&koff, (long)&kflags, 0, 0, 0);
+        g_kernel_shifts_boottime = (pr == 0 && (kflags & 1U) != 0);
     }
     if (!g_hooked && g_ov_count > 0) {
         void *sym_get = dlsym(RTLD_DEFAULT, "__system_property_get");

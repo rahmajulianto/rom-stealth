@@ -2,6 +2,32 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
+## [v39.0] - 2026-12-27 (Wave 2 Java & Privacy Hardening + Per-Brand OEM Virtualization)
+
+### Added
+- **Virtualisasi File Marker OEM & Cross-OEM Hiding Per-Profil (Kernel VFS + Java, Tanpa Celah Privasi)**:
+  - `kernel/common/include/linux/rom_stealth.h`, `kernel/common/mm/rom_stealth_prop.c`, `kernel/hooks/kernel_patcher.py`, & `native/sys_cfg_ctl`: Kolom ke-9 (`brand`) pada `/proc/stealth_uid_map` per-UID; memblokir (`-ENOENT`) file marker OEM brand lain dan memvirtualisasikan secara konsisten (`faccessat`/`do_faccessat`, `vfs_fstatat`/`vfs_statx`, dan `do_sys_open` via `rom_stealth_open_oem_marker_file` `0444` root-owned) 16 file marker OEM (Samsung, OPPO/Realme/OnePlus, Xiaomi/MIUI, vivo, Motorola, Huawei) tanpa menaruh file global di `/system`.
+- **Aktivasi Nyata `CLIP_GUARD` (`ClipboardManager.java`, `StealthProfileHook.java`)**: Meng-hook `setPrimaryClip`, `clearPrimaryClip`, `getPrimaryClip`, `getPrimaryClipDescription`, dan `hasPrimaryClip` sehingga clipboard hanya bisa dipakai di dalam proses profil yang sama dan memblokir pembacaan clipboard lintas profil/aplikasi.
+- **Filter `DisplayManagerGlobal`, `AudioManager`, `UsbManager`, `ActivityManager`, `InputMethodManager`, `WifiManager`, & `InstallSourceInfo` (`patch_framework.py`, `patch_services.py`, `StealthProfileHook.java`)**:
+  - `DisplayManager.getDisplays()`, `DisplayManager.getDisplay(int)`, dan `DisplayManagerGlobal.handleDisplayEvent()` menahan event `DisplayListener` untuk `TYPE_VIRTUAL`/`TYPE_OVERLAY`/`TYPE_WIFI` (`scrcpy`), menutup cabang fallback `p7 == null` pada `SHPSSDK`.
+  - `AudioManager.getDevices()` memfilter `AudioDeviceInfo.TYPE_REMOTE_SUBMIX`, plus penyembunyian `volume_music_remote_submix*` di `Settings.java` dan `SettingsProvider.java`.
+  - `UsbManager.getDeviceList()` & `getAccessoryList()` disembunyikan bagi profil terdaftar.
+  - `ActivityManager.getRunningTasks()` & `getRunningAppProcesses()`, serta `InputMethodManager.getInputMethodList()` & `getEnabledInputMethodList()` disaring berdasarkan `STRICT_APPLIST`.
+  - `WifiManager.getConfiguredNetworks()` diisolasi dan `shouldIsolateScans()` kini aktif di mode **`Stock`** maupun `Spoofed`.
+  - `ApplicationPackageManager.getInstallSourceInfo()` (Android 11–14+) diselaraskan dengan `INSTALLER_PKG`.
+- **Proteksi Proses `isolatedProcess="true"` / `AppZygote` (`StealthProfileHook.java`)**: Proses isolated (`Process.isIsolated()`, seperti `:wvvvuvww` pada ShopeePay) otomatis masuk mode defensif aman tanpa SELinux denial.
+- **Hook Lengkap `SystemProperties.getInt()`, `getLong()`, dan `getBoolean()` (`patch_framework.py`, `StealthProfileHook.java`)**: Menutup celah divergensi pembacaan properti tipe primitif di Java.
+- **Sanitasi Sticky `ACTION_BATTERY_CHANGED` (`patch_services.py`)**: Menyelaraskan `BatteryManager.EXTRA_PLUGGED` (`USB (2) -> AC (1)`) pada sticky broadcast `ActivityManagerService` bagi `hide_dev_apps` (AOSP 10–13 dan AOSP 14+ `StickyBroadcast`) agar tidak kontradiksi dengan `USB_STATE` (`connected=false`).
+- **Konsistensi Kernel `CLOCK_BOOTTIME` / `CLOCK_BOOTTIME_ALARM` Tanpa Double-Shift (`kernel/time/posix-timers.c`, `rom_stealth_prop.c`, `android_os_SystemClock.cpp`, `libstealth_prop.c`)**: Meng-hook syscall `clock_gettime` (dan `clock_gettime32` di Linux 5.4–6.12+) langsung di kernel untuk `uid >= 10000` sehingga raw `svc #0` (seperti ByteDance `libmetasec_ov.so`), mode `Stock`, libc `clock_gettime`, Java `SystemClock.elapsedRealtime*()`, dan `/proc/uptime` 100% seragam. Handshake flag via `prctl(0x53544C52U, &off, &kflags)` (`__weak int rom_stealth_boottime_hook_present`) menjamin nol double-shift di userspace.
+
+### Fixed
+- **Cegah Timpa `.stealth_sprop` & Konsistensi Baseband / `SECURITY_PATCH` (`StealthProfileHook.java`, `sys_cfg_ctl`)**:
+  - `writeFallbackSpoofBuildProp()` tidak lagi menimpa `.stealth_sprop` yang sudah dipre-generasi `sys_cfg_ctl` (menjaga seluruh properti `ro.boot.*` & `ro.crypto.state` tetap utuh).
+  - Menyatukan tabel `Build.getRadioVersion()` dan `gsm.version.baseband` (termasuk `sm6150` dan `taro`) antara Java dan `sys_cfg_ctl`.
+  - Menyelaraskan `Build.VERSION.SECURITY_PATCH` dan `ro.build.version.security_patch` dengan versi Android preset.
+- **Isolasi Penuh Mode `Stock` (`StealthProfileHook.java`)**: Mode `Stock` kini ikut mengisolasi `Serial`, `IMEI`, `ICCID`, `IMSI`, `MediaDrm.securityLevel`, `WifiManager` scans/configured networks, dan `CellInfo` per profil.
+- **Self-Heal `INSTALLER_PKG` & Pemisahan SoC Android 9/10 (`native/sys_cfg_ctl`)**: `publish_profile()` menyelaraskan otomatis `INSTALLER_PKG` profil lama non-Huawei/Honor dan memisahkan preset Qualcomm Android 9/10 ke `sm6150`.
+
 ## [v38.0] - 2026-12-27 (Anti-Fraud Mount/Display/Location Hardening & Keystore Residue Fix)
 
 ### Added

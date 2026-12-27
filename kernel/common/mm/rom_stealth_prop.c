@@ -18,6 +18,7 @@
 #include <linux/shmem_fs.h>
 #include <linux/statfs.h>
 #include <linux/math64.h>
+#include <linux/time.h>
 #include <linux/rom_stealth.h>
 
 #define MAX_STEALTH_UIDS 128
@@ -48,6 +49,7 @@ struct stealth_uid_entry {
 	u32 ram_mb;
 	char sprop_path[128];
 	u32 storage_gb;
+	char brand[24];
 };
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
@@ -918,13 +920,97 @@ static bool rs_is_hw_fingerprint_kpath(const char *buf)
 	return false;
 }
 
+static const char *rs_oem_marker_group(const char *path)
+{
+	if (!path || path[0] != '/')
+		return NULL;
+	if (strcmp(path, "/system/framework/com.samsung.device.jar") == 0 ||
+	    strcmp(path, "/system/lib/libsamsungvad.so") == 0)
+		return "samsung";
+	if (strcmp(path, "/system/framework/oppo-framework.jar") == 0 ||
+	    strcmp(path, "/system/framework/oplus-framework.jar") == 0 ||
+	    strcmp(path, "/system/lib/liboppographic.so") == 0 ||
+	    strcmp(path, "/system/lib/lib_oplus_security.so") == 0)
+		return "oplus";
+	if (strcmp(path, "/system/framework/miuisystem.jar") == 0 ||
+	    strcmp(path, "/system/framework/miui-framework.jar") == 0 ||
+	    strcmp(path, "/system/lib/miui_security.so") == 0 ||
+	    strcmp(path, "/system/lib/libmiui_security.so") == 0)
+		return "xiaomi";
+	if (strcmp(path, "/system/framework/vivo-framework.jar") == 0 ||
+	    strcmp(path, "/system/lib/libvivo_runtime.so") == 0)
+		return "vivo";
+	if (strcmp(path, "/system/framework/com.motorola.frameworks.core.addon.jar") == 0 ||
+	    strcmp(path, "/system/lib/motorola.hardware.vibrator@1.0.so") == 0)
+		return "motorola";
+	if (strcmp(path, "/system/framework/hwframework.jar") == 0 ||
+	    strcmp(path, "/system/lib/libmedia_jni.huawei.so") == 0)
+		return "huawei";
+	return NULL;
+}
+
+static bool rs_brand_matches_oem_group(const char *brand, const char *group)
+{
+	if (!brand || !brand[0] || !group)
+		return false;
+	if (strcmp(group, "samsung") == 0)
+		return strcmp(brand, "samsung") == 0;
+	if (strcmp(group, "oplus") == 0)
+		return strcmp(brand, "oppo") == 0 ||
+		       strcmp(brand, "realme") == 0 ||
+		       strcmp(brand, "oneplus") == 0;
+	if (strcmp(group, "xiaomi") == 0)
+		return strcmp(brand, "xiaomi") == 0 ||
+		       strcmp(brand, "redmi") == 0 ||
+		       strcmp(brand, "poco") == 0;
+	if (strcmp(group, "vivo") == 0)
+		return strcmp(brand, "vivo") == 0 ||
+		       strcmp(brand, "iqoo") == 0;
+	if (strcmp(group, "motorola") == 0)
+		return strcmp(brand, "motorola") == 0 ||
+		       strcmp(brand, "moto") == 0;
+	if (strcmp(group, "huawei") == 0)
+		return strcmp(brand, "huawei") == 0 ||
+		       strcmp(brand, "honor") == 0;
+	return false;
+}
+
+static bool rs_lookup_uid_brand(u32 uid, char *out, size_t len)
+{
+	unsigned long flags;
+	int i;
+	bool found = false;
+
+	if (!out || len == 0 || (uid % 100000U) < 10000U)
+		return false;
+	out[0] = '\0';
+	spin_lock_irqsave(&stealth_lock, flags);
+	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
+		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].brand[0]) {
+			rs_strcopy(out, g_uid_map[i].brand, len);
+			found = true;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&stealth_lock, flags);
+	return found;
+}
+
 static int rs_check_kpath_internal(const char *buf, bool is_open, int open_flags)
 {
 	const char *rel;
+	const char *oem_grp;
+	char tgt_brand[24];
 	bool is_root = false;
 
 	if (!buf || !buf[0] || cur_appid() < 10000U)
 		return 0;
+
+	oem_grp = rs_oem_marker_group(buf);
+	if (oem_grp && rs_lookup_uid_brand(cur_uid(), tgt_brand, sizeof(tgt_brand))) {
+		if (!rs_brand_matches_oem_group(tgt_brand, oem_grp))
+			return -ENOENT;
+	}
 
 	if (strncmp(buf, "/data/adb", 9) == 0 ||
 	    strncmp(buf, "/data/misc/stealth_profiles", 27) == 0 ||
@@ -998,6 +1084,76 @@ bool rom_stealth_is_blocked_kpath(const char *path)
 int rom_stealth_check_open_path(const char __user *filename, int flags)
 {
 	return rs_check_path_internal(filename, true, flags);
+}
+
+bool rom_stealth_is_matching_oem_kpath(const char *path)
+{
+	const char *oem_grp;
+	char tgt_brand[24];
+
+	if (!path || cur_appid() < 10000U)
+		return false;
+	oem_grp = rs_oem_marker_group(path);
+	if (!oem_grp)
+		return false;
+	if (!rs_lookup_uid_brand(cur_uid(), tgt_brand, sizeof(tgt_brand)))
+		return false;
+	return rs_brand_matches_oem_group(tgt_brand, oem_grp);
+}
+
+bool rom_stealth_is_matching_oem_name(const char __user *filename)
+{
+	char buf[256];
+	long n;
+
+	if (!filename || cur_appid() < 10000U)
+		return false;
+	n = strncpy_from_user(buf, filename, sizeof(buf) - 1);
+	if (n <= 0)
+		return false;
+	buf[sizeof(buf) - 1] = 0;
+	return rom_stealth_is_matching_oem_kpath(buf);
+}
+
+void rom_stealth_fill_oem_kstat(struct kstat *stat)
+{
+	if (!stat)
+		return;
+	memset(stat, 0, sizeof(*stat));
+	stat->ino = 0x50401UL;
+	stat->mode = S_IFREG | 0644;
+	stat->nlink = 1;
+	stat->uid = GLOBAL_ROOT_UID;
+	stat->gid = GLOBAL_ROOT_GID;
+	stat->size = 65536;
+	stat->blksize = 4096;
+	stat->blocks = 128;
+	stat->atime.tv_sec = 1609459200;
+	stat->mtime.tv_sec = 1609459200;
+	stat->ctime.tv_sec = 1609459200;
+}
+
+struct file *rom_stealth_open_oem_marker_file(const char *path)
+{
+	struct file *nf;
+	struct inode *ni;
+
+	if (!path || !rom_stealth_is_matching_oem_kpath(path))
+		return ERR_PTR(-ENOENT);
+
+	nf = shmem_file_setup(path, 64, 0);
+	if (IS_ERR(nf))
+		return ERR_PTR(-ENOENT);
+
+	ni = file_inode(nf);
+	if (ni) {
+		ni->i_uid = GLOBAL_ROOT_UID;
+		ni->i_gid = GLOBAL_ROOT_GID;
+		ni->i_mode = S_IFREG | 0444;
+	}
+	nf->f_flags = O_RDONLY;
+	nf->f_mode &= ~FMODE_WRITE;
+	return nf;
 }
 
 static bool rs_is_data_or_storage_kpath(const char *path)
@@ -1330,7 +1486,28 @@ long rom_stealth_get_sprop_prctl(unsigned long ubuf, unsigned long ulen)
 	return (long)slen;
 }
 
-long rom_stealth_get_uptime_off_prctl(unsigned long uout)
+int __weak rom_stealth_boottime_hook_present = 0;
+
+u64 rom_stealth_get_boottime_off_for_clock(int which_clock)
+{
+	u32 uid;
+	u64 off = 0;
+
+	if (which_clock != CLOCK_BOOTTIME
+#ifdef CLOCK_BOOTTIME_ALARM
+	    && which_clock != CLOCK_BOOTTIME_ALARM
+#endif
+	)
+		return 0;
+	if (cur_appid() < 10000U)
+		return 0;
+	uid = cur_uid();
+	if (!stealth_lookup_uptime_off(uid, &off))
+		return 0;
+	return off;
+}
+
+long rom_stealth_get_uptime_off_prctl(unsigned long uout, unsigned long uflags)
 {
 	u32 uid = cur_uid();
 	u64 off = 0;
@@ -1341,6 +1518,11 @@ long rom_stealth_get_uptime_off_prctl(unsigned long uout)
 		(void)stealth_lookup_uptime_off(uid, &off);
 	if (copy_to_user((void __user *)uout, &off, sizeof(off)))
 		return -EFAULT;
+	if (uflags) {
+		u32 flags = rom_stealth_boottime_hook_present ? 1U : 0U;
+		if (copy_to_user((void __user *)uflags, &flags, sizeof(flags)))
+			return -EFAULT;
+	}
 	return 0;
 }
 
@@ -1448,7 +1630,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 	char kbuf[384];
 	u32 uid = 0, ram_mb = 0, storage_gb = 0;
 	u64 up = 0;
-	char hw[96] = {0}, serial[32] = {0}, bid[48] = {0}, spath[128] = {0};
+	char hw[96] = {0}, serial[32] = {0}, bid[48] = {0}, spath[128] = {0}, brand[24] = {0};
 	unsigned long flags;
 	int i, slot = -1;
 
@@ -1540,6 +1722,14 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		tok = strsep(&p, "|");
 		if (tok && *tok)
 			(void)kstrtou32(tok, 10, &storage_gb);
+		tok = strsep(&p, "|");
+		if (tok && *tok) {
+			rs_strcopy(brand, tok, sizeof(brand));
+			for (i = 0; brand[i]; i++) {
+				if (brand[i] >= 'A' && brand[i] <= 'Z')
+					brand[i] = (char)(brand[i] - 'A' + 'a');
+			}
+		}
 	}
 
 	spin_lock_irqsave(&stealth_lock, flags);
@@ -1561,6 +1751,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		g_uid_map[slot].ram_mb = ram_mb;
 		rs_strcopy(g_uid_map[slot].sprop_path, spath, sizeof(g_uid_map[slot].sprop_path));
 		g_uid_map[slot].storage_gb = storage_gb;
+		rs_strcopy(g_uid_map[slot].brand, brand, sizeof(g_uid_map[slot].brand));
 	}
 	spin_unlock_irqrestore(&stealth_lock, flags);
 	return count;

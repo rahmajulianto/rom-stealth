@@ -325,6 +325,25 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         ],
         dry_run=dry_run,
     ))
+    if apm.is_file() and "getInstallSourceInfo(" in apm.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            apm,
+            "framework.APM.getInstallSourceInfo",
+            "StealthProfileHook.spoofInstallSourceInfo(",
+            [
+                (
+                    "aosp11..14-getInstallSourceInfo",
+                    "            info = mPM.getInstallSourceInfo(packageName);",
+                    "            info = (InstallSourceInfo) StealthProfileHook.spoofInstallSourceInfo(packageName, mPM.getInstallSourceInfo(packageName));",
+                ),
+                (
+                    "aosp14-getInstallSourceInfo-user",
+                    "            info = mPM.getInstallSourceInfo(packageName, getUserId());",
+                    "            info = (InstallSourceInfo) StealthProfileHook.spoofInstallSourceInfo(packageName, mPM.getInstallSourceInfo(packageName, getUserId()));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
     res.append(apply_anchor_variants(
         apm,
         "framework.APM.queryIntentServicesAsUser",
@@ -410,6 +429,50 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fwb_SystemProperties.patch",
     ))
+    if sp.is_file():
+        sp_txt = sp.read_text(encoding="utf-8", errors="ignore")
+        if "native_get_int(" in sp_txt:
+            res.append(apply_anchor_variants(
+                sp,
+                "framework.SystemProperties.getInt",
+                "StealthProfileHook.filterSystemPropertyInt(",
+                [
+                    (
+                        "aosp10..14-getInt",
+                        "    public static int getInt(@NonNull String key, int def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return native_get_int(key, def);\n    }",
+                        "    public static int getInt(@NonNull String key, int def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return android.app.StealthProfileHook.filterSystemPropertyInt(key, def, native_get_int(key, def));\n    }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "native_get_long(" in sp_txt:
+            res.append(apply_anchor_variants(
+                sp,
+                "framework.SystemProperties.getLong",
+                "StealthProfileHook.filterSystemPropertyLong(",
+                [
+                    (
+                        "aosp10..14-getLong",
+                        "    public static long getLong(@NonNull String key, long def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return native_get_long(key, def);\n    }",
+                        "    public static long getLong(@NonNull String key, long def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return android.app.StealthProfileHook.filterSystemPropertyLong(key, def, native_get_long(key, def));\n    }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "native_get_boolean(" in sp_txt:
+            res.append(apply_anchor_variants(
+                sp,
+                "framework.SystemProperties.getBoolean",
+                "StealthProfileHook.filterSystemPropertyBoolean(",
+                [
+                    (
+                        "aosp10..14-getBoolean",
+                        "    public static boolean getBoolean(@NonNull String key, boolean def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return native_get_boolean(key, def);\n    }",
+                        "    public static boolean getBoolean(@NonNull String key, boolean def) {\n        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n        return android.app.StealthProfileHook.filterSystemPropertyBoolean(key, def, native_get_boolean(key, def));\n    }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
 
     # 6. Settings.java: Secure, System, and Global getStringForUser
     st = fwb / "core/java/android/provider/Settings.java"
@@ -809,6 +872,21 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
             ],
             dry_run=dry_run,
         ))
+        wm_txt = wm.read_text(encoding="utf-8", errors="ignore")
+        if "getConfiguredNetworks(" in wm_txt:
+            res.append(apply_anchor_variants(
+                wm,
+                "framework.WifiManager.getConfiguredNetworks",
+                "/* rom_stealth_wifi_configured */",
+                [
+                    (
+                        "aosp10..14-getConfiguredNetworks",
+                        "    public List<WifiConfiguration> getConfiguredNetworks() {\n        try {",
+                        f"    public List<WifiConfiguration> getConfiguredNetworks() {{\n        /* rom_stealth_wifi_configured */\n{wm_guard}\n        try {{",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
 
     # 11. KeyguardManager.java: prevent DeviceNotSecure (30006) on unlocked test devices
     km = fwb / "core/java/android/app/KeyguardManager.java"
@@ -1167,6 +1245,71 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         ))
         sc_helpers = """static std::atomic<uint64_t> g_rs_clock_key{0};
 static std::atomic<int64_t> g_rs_uptime_off_sec{0};
+static std::atomic<uint32_t> g_rs_clock_flags{0};
+
+static int64_t rom_stealth_get_uptime_off_sec(uint32_t* out_flags)
+{
+    uint32_t uid = static_cast<uint32_t>(getuid());
+    if ((uid % 100000U) < 10000U) {
+        if (out_flags) *out_flags = 0;
+        return 0;
+    }
+    uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(getpid())) << 32) | uid;
+    if (g_rs_clock_key.load(std::memory_order_acquire) == key) {
+        if (out_flags) *out_flags = g_rs_clock_flags.load(std::memory_order_relaxed);
+        return g_rs_uptime_off_sec.load(std::memory_order_relaxed);
+    }
+    uint64_t off = 0;
+    uint32_t kflags = 0;
+    long r = syscall(__NR_prctl, static_cast<uintptr_t>(0x53544C52U),
+                     reinterpret_cast<uintptr_t>(&off),
+                     reinterpret_cast<uintptr_t>(&kflags), static_cast<uintptr_t>(0),
+                     static_cast<uintptr_t>(0));
+    int64_t val = (r == 0 && off < 315360000ULL) ? static_cast<int64_t>(off) : 0;
+    uint32_t fl = (r == 0) ? kflags : 0U;
+    g_rs_uptime_off_sec.store(val, std::memory_order_relaxed);
+    g_rs_clock_flags.store(fl, std::memory_order_relaxed);
+    g_rs_clock_key.store(key, std::memory_order_release);
+    if (out_flags) *out_flags = fl;
+    return val;
+}
+
+static jlong android_os_SystemClock_elapsedRealtime()
+{
+    uint32_t kflags = 0;
+    int64_t off = rom_stealth_get_uptime_off_sec(&kflags);
+    if (off <= 0) {
+        return elapsedRealtime();
+    }
+    struct timespec ts;
+    if (syscall(__NR_clock_gettime, CLOCK_BOOTTIME, &ts) == 0) {
+        int64_t add = (kflags & 1U) ? 0LL : off;
+        return (static_cast<int64_t>(ts.tv_sec) + add) * 1000LL + (ts.tv_nsec / 1000000LL);
+    }
+    return elapsedRealtime() + ((kflags & 1U) ? 0LL : off * 1000LL);
+}
+
+static jlong android_os_SystemClock_elapsedRealtimeNanos()
+{
+    uint32_t kflags = 0;
+    int64_t off = rom_stealth_get_uptime_off_sec(&kflags);
+    if (off <= 0) {
+        return elapsedRealtimeNano();
+    }
+    struct timespec ts;
+    if (syscall(__NR_clock_gettime, CLOCK_BOOTTIME, &ts) == 0) {
+        int64_t add = (kflags & 1U) ? 0LL : off;
+        return (static_cast<int64_t>(ts.tv_sec) + add) * 1000000000LL + ts.tv_nsec;
+    }
+    return elapsedRealtimeNano() + ((kflags & 1U) ? 0LL : off * 1000000000LL);
+}
+
+/*
+ * JNI registration.
+ */
+static const JNINativeMethod gMethods[] = {"""
+        old_sc_helpers = """static std::atomic<uint64_t> g_rs_clock_key{0};
+static std::atomic<int64_t> g_rs_uptime_off_sec{0};
 
 static int64_t rom_stealth_get_uptime_off_sec()
 {
@@ -1222,11 +1365,16 @@ static const JNINativeMethod gMethods[] = {"""
         res.append(apply_anchor_variants(
             sc_cpp,
             "framework.SystemClock.jni.helpers",
-            "rom_stealth_get_uptime_off_sec",
+            "g_rs_clock_flags",
             [
                 (
                     "aosp10..14-before-gMethods",
                     "/*\n * JNI registration.\n */\nstatic const JNINativeMethod gMethods[] = {",
+                    sc_helpers,
+                ),
+                (
+                    "aosp10..14-upgrade-v39-kflags",
+                    old_sc_helpers,
                     sc_helpers,
                 ),
             ],
@@ -1372,6 +1520,248 @@ static const JNINativeMethod gMethods[] = {"""
             ],
             dry_run=dry_run,
         ))
+        res.append(apply_anchor_variants(
+            dm,
+            "framework.DisplayManager.hide_virtual_single",
+            "/* rom_stealth_hide_virtual_display_single */",
+            [
+                (
+                    "aosp10..14-getDisplay-single",
+                    "            return getOrCreateDisplayLocked(displayId, false /*assumeValid*/);",
+                    "            Display d = getOrCreateDisplayLocked(displayId, false /*assumeValid*/);\n            /* rom_stealth_hide_virtual_display_single */\n            if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY && android.app.StealthProfileHook.isEnrolled()) {\n                int t = d.getType();\n                if (t == Display.TYPE_VIRTUAL || t == Display.TYPE_OVERLAY || t == Display.TYPE_WIFI) {\n                    return null;\n                }\n            }\n            return d;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 22. DisplayManagerGlobal.java: suppress DisplayListener events for TYPE_VIRTUAL/TYPE_OVERLAY/TYPE_WIFI displays
+    dmg = fwb / "core/java/android/hardware/display/DisplayManagerGlobal.java"
+    if dmg.is_file():
+        dmg_guard = (
+            "        /* rom_stealth_suppress_virtual_display_event */\n"
+            "        if (displayId != Display.DEFAULT_DISPLAY && android.app.StealthProfileHook.isEnrolled()) {\n"
+            "            DisplayInfo rsInfo = getDisplayInfo(displayId);\n"
+            "            if (rsInfo != null && (rsInfo.type == Display.TYPE_VIRTUAL\n"
+            "                    || rsInfo.type == Display.TYPE_OVERLAY\n"
+            "                    || rsInfo.type == Display.TYPE_WIFI)) {\n"
+            "                return;\n"
+            "            }\n"
+            "        }"
+        )
+        res.append(apply_anchor_variants(
+            dmg,
+            "framework.DisplayManagerGlobal.suppress_virtual_events",
+            "/* rom_stealth_suppress_virtual_display_event */",
+            [
+                (
+                    "aosp10..14-handleDisplayEvent",
+                    "    private void handleDisplayEvent(int displayId, int event) {\n        synchronized (mLock) {",
+                    "    private void handleDisplayEvent(int displayId, int event) {\n" + dmg_guard + "\n        synchronized (mLock) {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 23. ClipboardManager.java: enforce CLIP_GUARD cross-profile clipboard isolation
+    cm = fwb / "core/java/android/content/ClipboardManager.java"
+    if cm.is_file():
+        res.append(apply_anchor_variants(
+            cm,
+            "framework.ClipboardManager.setPrimaryClip",
+            "/* rom_stealth_clip_set */",
+            [
+                (
+                    "aosp10..14-setPrimaryClip",
+                    "    public void setPrimaryClip(@NonNull ClipData clip) {\n        try {",
+                    "    public void setPrimaryClip(@NonNull ClipData clip) {\n        /* rom_stealth_clip_set */\n        android.app.StealthProfileHook.onSetPrimaryClip(clip);\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            cm,
+            "framework.ClipboardManager.clearPrimaryClip",
+            "/* rom_stealth_clip_clear */",
+            [
+                (
+                    "aosp10..14-clearPrimaryClip",
+                    "    public void clearPrimaryClip() {\n        try {",
+                    "    public void clearPrimaryClip() {\n        /* rom_stealth_clip_clear */\n        android.app.StealthProfileHook.onSetPrimaryClip(null);\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            cm,
+            "framework.ClipboardManager.getPrimaryClip",
+            "/* rom_stealth_clip_get */",
+            [
+                (
+                    "aosp10..14-getPrimaryClip",
+                    "    public @Nullable ClipData getPrimaryClip() {\n        try {",
+                    "    public @Nullable ClipData getPrimaryClip() {\n        /* rom_stealth_clip_get */\n        if (android.app.StealthProfileHook.shouldBlockClipboard()) {\n            return android.app.StealthProfileHook.getLocalClip();\n        }\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            cm,
+            "framework.ClipboardManager.getPrimaryClipDescription",
+            "/* rom_stealth_clip_desc */",
+            [
+                (
+                    "aosp10..14-getPrimaryClipDescription",
+                    "    public @Nullable ClipDescription getPrimaryClipDescription() {\n        try {",
+                    "    public @Nullable ClipDescription getPrimaryClipDescription() {\n        /* rom_stealth_clip_desc */\n        if (android.app.StealthProfileHook.shouldBlockClipboard()) {\n            return android.app.StealthProfileHook.getLocalClipDescription();\n        }\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            cm,
+            "framework.ClipboardManager.hasPrimaryClip",
+            "/* rom_stealth_clip_has */",
+            [
+                (
+                    "aosp10..14-hasPrimaryClip",
+                    "    public boolean hasPrimaryClip() {\n        try {",
+                    "    public boolean hasPrimaryClip() {\n        /* rom_stealth_clip_has */\n        if (android.app.StealthProfileHook.shouldBlockClipboard()) {\n            return android.app.StealthProfileHook.hasLocalClip();\n        }\n        try {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 24. ActivityManager.java: filter getRunningTasks & getRunningAppProcesses under STRICT_APPLIST
+    am_cls = fwb / "core/java/android/app/ActivityManager.java"
+    if am_cls.is_file():
+        res.append(apply_anchor_variants(
+            am_cls,
+            "framework.ActivityManager.getRunningTasks",
+            "StealthProfileHook.filterRunningTasks(",
+            [
+                (
+                    "aosp10..14-getRunningTasks",
+                    "            return getTaskService().getTasks(maxNum);",
+                    "            return android.app.StealthProfileHook.filterRunningTasks(getTaskService().getTasks(maxNum));",
+                ),
+                (
+                    "aosp12..14-getRunningTasks-flags",
+                    "            return getTaskService().getTasks(maxNum, false /* filterOnlyVisibleRecents */,\n                    false /* keepIntentExtra */, INVALID_DISPLAY);",
+                    "            return android.app.StealthProfileHook.filterRunningTasks(getTaskService().getTasks(maxNum, false /* filterOnlyVisibleRecents */,\n                    false /* keepIntentExtra */, INVALID_DISPLAY));",
+                ),
+                (
+                    "aosp12-getRunningTasks-3arg",
+                    "            return getTaskService().getTasks(maxNum, false /* filterOnlyVisibleRecents */,\n                    false /* keepIntentExtra */);",
+                    "            return android.app.StealthProfileHook.filterRunningTasks(getTaskService().getTasks(maxNum, false /* filterOnlyVisibleRecents */,\n                    false /* keepIntentExtra */));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            am_cls,
+            "framework.ActivityManager.getRunningAppProcesses",
+            "StealthProfileHook.filterRunningAppProcesses(",
+            [
+                (
+                    "aosp10..14-getRunningAppProcesses",
+                    "            return getService().getRunningAppProcesses();",
+                    "            return android.app.StealthProfileHook.filterRunningAppProcesses(getService().getRunningAppProcesses());",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 25. InputMethodManager.java: hide third-party IMEs from strict enrolled profiles
+    imm = fwb / "core/java/android/view/inputmethod/InputMethodManager.java"
+    if imm.is_file():
+        res.append(apply_anchor_variants(
+            imm,
+            "framework.InputMethodManager.getInputMethodList",
+            "StealthProfileHook.filterInputMethodList(",
+            [
+                (
+                    "aosp10-getInputMethodList",
+                    "            return mService.getInputMethodList(UserHandle.myUserId());",
+                    "            return android.app.StealthProfileHook.filterInputMethodList(mService.getInputMethodList(UserHandle.myUserId()));",
+                ),
+                (
+                    "aosp11..14-getInputMethodList",
+                    "        return getInputMethodListAsUser(UserHandle.myUserId());",
+                    "        return android.app.StealthProfileHook.filterInputMethodList(getInputMethodListAsUser(UserHandle.myUserId()));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            imm,
+            "framework.InputMethodManager.getEnabledInputMethodList",
+            "/* rom_stealth_enabled_ime */",
+            [
+                (
+                    "aosp10-getEnabledInputMethodList",
+                    "            return mService.getEnabledInputMethodList(UserHandle.myUserId());",
+                    "            /* rom_stealth_enabled_ime */\n            return android.app.StealthProfileHook.filterInputMethodList(mService.getEnabledInputMethodList(UserHandle.myUserId()));",
+                ),
+                (
+                    "aosp11..14-getEnabledInputMethodList",
+                    "        return getEnabledInputMethodListAsUser(UserHandle.myUserId());",
+                    "        /* rom_stealth_enabled_ime */\n        return android.app.StealthProfileHook.filterInputMethodList(getEnabledInputMethodListAsUser(UserHandle.myUserId()));",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 26. UsbManager.java: hide connected USB devices & accessories from enrolled profiles
+    usb = fwb / "core/java/android/hardware/usb/UsbManager.java"
+    if usb.is_file():
+        res.append(apply_anchor_variants(
+            usb,
+            "framework.UsbManager.getDeviceList",
+            "/* rom_stealth_usb_devices */",
+            [
+                (
+                    "aosp10..14-getDeviceList",
+                    "    public HashMap<String,UsbDevice> getDeviceList() {\n        HashMap<String,UsbDevice> result = new HashMap<String,UsbDevice>();",
+                    "    public HashMap<String,UsbDevice> getDeviceList() {\n        HashMap<String,UsbDevice> result = new HashMap<String,UsbDevice>();\n        /* rom_stealth_usb_devices */\n        if (android.app.StealthProfileHook.isEnrolled()) {\n            return result;\n        }",
+                ),
+                (
+                    "aosp11..14-getDeviceList-spaced",
+                    "    public HashMap<String, UsbDevice> getDeviceList() {\n        HashMap<String, UsbDevice> result = new HashMap<String, UsbDevice>();",
+                    "    public HashMap<String, UsbDevice> getDeviceList() {\n        HashMap<String, UsbDevice> result = new HashMap<String, UsbDevice>();\n        /* rom_stealth_usb_devices */\n        if (android.app.StealthProfileHook.isEnrolled()) {\n            return result;\n        }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            usb,
+            "framework.UsbManager.getAccessoryList",
+            "/* rom_stealth_usb_accessories */",
+            [
+                (
+                    "aosp10..14-getAccessoryList",
+                    "    public UsbAccessory[] getAccessoryList() {\n        if (mService == null) {",
+                    "    public UsbAccessory[] getAccessoryList() {\n        /* rom_stealth_usb_accessories */\n        if (android.app.StealthProfileHook.isEnrolled()) {\n            return null;\n        }\n        if (mService == null) {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 27. AudioManager.java: hide TYPE_REMOTE_SUBMIX virtual audio device from enrolled profiles
+    aud = fwb / "media/java/android/media/AudioManager.java"
+    if aud.is_file():
+        res.append(apply_anchor_variants(
+            aud,
+            "framework.AudioManager.getDevices",
+            "StealthProfileHook.filterAudioDevices(",
+            [
+                (
+                    "aosp10..14-getDevices",
+                    "    public AudioDeviceInfo[] getDevices(int flags) {\n        return getDevicesStatic(flags);\n    }",
+                    "    public AudioDeviceInfo[] getDevices(int flags) {\n        return android.app.StealthProfileHook.filterAudioDevices(getDevicesStatic(flags));\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     return res
 
@@ -1450,6 +1840,26 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
     dm = fwb / "core/java/android/hardware/display/DisplayManager.java"
     if dm.is_file():
         res.append(audit_marker(dm, "framework.DisplayManager.hide_virtual", "rom_stealth_hide_virtual_displays"))
+        res.append(audit_marker(dm, "framework.DisplayManager.hide_virtual_single", "rom_stealth_hide_virtual_display_single"))
+    dmg = fwb / "core/java/android/hardware/display/DisplayManagerGlobal.java"
+    if dmg.is_file():
+        res.append(audit_marker(dmg, "framework.DisplayManagerGlobal.suppress_virtual_events", "rom_stealth_suppress_virtual_display_event"))
+    cm = fwb / "core/java/android/content/ClipboardManager.java"
+    if cm.is_file():
+        res.append(audit_marker(cm, "framework.ClipboardManager.getPrimaryClip", "rom_stealth_clip_get"))
+    am_cls = fwb / "core/java/android/app/ActivityManager.java"
+    if am_cls.is_file():
+        res.append(audit_marker(am_cls, "framework.ActivityManager.getRunningTasks", "filterRunningTasks"))
+        res.append(audit_marker(am_cls, "framework.ActivityManager.getRunningAppProcesses", "filterRunningAppProcesses"))
+    imm = fwb / "core/java/android/view/inputmethod/InputMethodManager.java"
+    if imm.is_file():
+        res.append(audit_marker(imm, "framework.InputMethodManager.getInputMethodList", "filterInputMethodList"))
+    usb = fwb / "core/java/android/hardware/usb/UsbManager.java"
+    if usb.is_file():
+        res.append(audit_marker(usb, "framework.UsbManager.getDeviceList", "rom_stealth_usb_devices"))
+    aud = fwb / "media/java/android/media/AudioManager.java"
+    if aud.is_file():
+        res.append(audit_marker(aud, "framework.AudioManager.getDevices", "filterAudioDevices"))
 
     ks_java = fwb / "keystore/java/android/security/KeyStore.java"
     if ks_java.is_file():

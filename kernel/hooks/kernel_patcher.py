@@ -177,7 +177,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             (
                 "linux-4.4..5.4-do_sys_open",
                 "\tif (fd)\n\t\treturn fd;\n\n\ttmp = getname(filename);\n\tif (IS_ERR(tmp))\n\t\treturn PTR_ERR(tmp);\n\n\tfd = get_unused_fd_flags(flags);\n\tif (fd >= 0) {\n\t\tstruct file *f = do_filp_open(dfd, tmp, &op);\n\t\tif (IS_ERR(f)) {\n\t\t\tput_unused_fd(fd);\n\t\t\tfd = PTR_ERR(f);\n\t\t} else {\n\t\t\tfsnotify_open(f);\n\t\t\tfd_install(fd, f);\n\t\t}\n\t}",
-                "\tif (fd)\n\t\treturn fd;\n\n\t{\n\t\tint _rs_err = rom_stealth_check_open_path(filename, flags);\n\t\tif (unlikely(_rs_err))\n\t\t\treturn _rs_err;\n\t}\n\n\ttmp = getname(filename);\n\tif (IS_ERR(tmp))\n\t\treturn PTR_ERR(tmp);\n\n\tfd = get_unused_fd_flags(flags);\n\tif (fd >= 0) {\n\t\tstruct file *f = do_filp_open(dfd, tmp, &op);\n\t\tif (IS_ERR(f)) {\n\t\t\tput_unused_fd(fd);\n\t\t\tfd = PTR_ERR(f);\n\t\t} else {\n\t\t\tf = rom_stealth_maybe_wrap_prop_file(f);\n\t\t\tfsnotify_open(f);\n\t\t\tfd_install(fd, f);\n\t\t}\n\t}",
+                "\tif (fd)\n\t\treturn fd;\n\n\t{\n\t\tint _rs_err = rom_stealth_check_open_path(filename, flags);\n\t\tif (unlikely(_rs_err))\n\t\t\treturn _rs_err;\n\t}\n\n\ttmp = getname(filename);\n\tif (IS_ERR(tmp))\n\t\treturn PTR_ERR(tmp);\n\n\tfd = get_unused_fd_flags(flags);\n\tif (fd >= 0) {\n\t\tstruct file *f = do_filp_open(dfd, tmp, &op);\n\t\tif (IS_ERR(f) && PTR_ERR(f) == -ENOENT && (op.open_flag & O_ACCMODE) == O_RDONLY && rom_stealth_is_matching_oem_kpath(tmp->name))\n\t\t\tf = rom_stealth_open_oem_marker_file(tmp->name);\n\t\tif (IS_ERR(f)) {\n\t\t\tput_unused_fd(fd);\n\t\t\tfd = PTR_ERR(f);\n\t\t} else {\n\t\t\tf = rom_stealth_maybe_wrap_prop_file(f);\n\t\t\tfsnotify_open(f);\n\t\t\tfd_install(fd, f);\n\t\t}\n\t}",
             ),
             (
                 "linux-6.6+-do_sys_openat2",
@@ -208,6 +208,26 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fs_open.c.patch",
     ))
+
+    if open_c.is_file() and "faccessat" in open_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            open_c,
+            "kernel.fs_open.faccessat_oem",
+            "rom_stealth_is_matching_oem_name(filename)",
+            [
+                (
+                    "linux-5.8+-do_faccessat",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\n\tif (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))\n\t\treturn -EINVAL;",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\n\tif (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~(F_OK | R_OK)) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
+                ),
+                (
+                    "linux-4.4..5.4-sys_faccessat",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~(F_OK | R_OK)) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     # 6. fs/stat.c: normalize /data/local/tmp inode + block stealth paths in vfs_fstatat/statx & readlinkat
     stat_c = kdir / "fs/stat.c"
@@ -263,22 +283,32 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
     res.append(apply_anchor_variants(
         stat_c,
         "kernel.fs_stat.vfs_fstatat",
-        "rom_stealth_is_blocked_",
+        "rom_stealth_is_matching_oem_",
         [
             (
                 "linux-4.4..4.14-vfs_fstatat",
                 "\tif ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t      AT_EMPTY_PATH)) != 0)\n\t\tgoto out;",
-                "\tif ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t      AT_EMPTY_PATH)) != 0)\n\t\tgoto out;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;",
+                "\tif ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t      AT_EMPTY_PATH)) != 0)\n\t\tgoto out;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely(rom_stealth_is_matching_oem_name(filename))) {\n\t\trom_stealth_fill_oem_kstat(stat);\n\t\treturn 0;\n\t}",
+            ),
+            (
+                "linux-4.4..4.14-vfs_fstatat-upgrade",
+                "\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;",
+                "\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely(rom_stealth_is_matching_oem_name(filename))) {\n\t\trom_stealth_fill_oem_kstat(stat);\n\t\treturn 0;\n\t}",
             ),
             (
                 "linux-4.19..6.1-vfs_statx",
                 "\tif ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)\n\t\treturn -EINVAL;",
-                "\tif ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;",
+                "\tif ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |\n\t\t       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely(rom_stealth_is_matching_oem_name(filename))) {\n\t\trom_stealth_fill_oem_kstat(stat);\n\t\treturn 0;\n\t}",
             ),
             (
                 "linux-6.2+-vfs_statx-filename",
                 "\tif (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |\n\t\t      AT_STATX_SYNC_TYPE))\n\t\treturn -EINVAL;",
-                "\tif (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |\n\t\t      AT_STATX_SYNC_TYPE))\n\t\treturn -EINVAL;\n\tif (unlikely(filename && rom_stealth_is_blocked_kpath(filename->name)))\n\t\treturn -ENOENT;",
+                "\tif (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |\n\t\t      AT_STATX_SYNC_TYPE))\n\t\treturn -EINVAL;\n\tif (unlikely(filename && rom_stealth_is_blocked_kpath(filename->name)))\n\t\treturn -ENOENT;\n\tif (unlikely(filename && rom_stealth_is_matching_oem_kpath(filename->name))) {\n\t\trom_stealth_fill_oem_kstat(stat);\n\t\treturn 0;\n\t}",
+            ),
+            (
+                "linux-6.2+-vfs_statx-filename-upgrade",
+                "\tif (unlikely(filename && rom_stealth_is_blocked_kpath(filename->name)))\n\t\treturn -ENOENT;",
+                "\tif (unlikely(filename && rom_stealth_is_blocked_kpath(filename->name)))\n\t\treturn -ENOENT;\n\tif (unlikely(filename && rom_stealth_is_matching_oem_kpath(filename->name))) {\n\t\trom_stealth_fill_oem_kstat(stat);\n\t\treturn 0;\n\t}",
             ),
         ],
         dry_run=dry_run,
@@ -485,22 +515,27 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
     res.append(apply_anchor_variants(
         sys_c,
         "kernel.prctl",
-        "0x53544C52U",
+        "rom_stealth_get_uptime_off_prctl(arg2, arg3)",
         [
             (
                 "linux-4.4..6.12-prctl-fresh",
                 "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{",
-                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
+                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+            ),
+            (
+                "linux-4.4..6.12-prctl-upgrade-v39",
+                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
+                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
             ),
             (
                 "linux-4.4..6.12-prctl-upgrade-v33",
                 "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);",
-                "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
+                "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
             ),
             (
                 "linux-4.4..6.12-prctl-upgrade-v32",
                 "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}",
-                "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
+                "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
             ),
         ],
         dry_run=dry_run,
@@ -942,6 +977,65 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             dry_run=dry_run,
         ))
 
+    # 24. kernel/time/posix-timers.c: align raw syscall clock_gettime(CLOCK_BOOTTIME*) with per-UID UPTIME_OFF
+    ptimers_c = kdir / "kernel/time/posix-timers.c"
+    if ptimers_c.is_file():
+        res.append(apply_anchor_variants(
+            ptimers_c,
+            "kernel.posix_timers.flag",
+            "int rom_stealth_boottime_hook_present = 1;",
+            [
+                (
+                    "linux-4.4..6.12-after-syscalls-h",
+                    "#include <linux/syscalls.h>",
+                    "#include <linux/syscalls.h>\n#include <linux/rom_stealth.h>\nint rom_stealth_boottime_hook_present = 1;",
+                ),
+                (
+                    "linux-4.4..6.12-after-time-h",
+                    "#include <linux/time.h>",
+                    "#include <linux/time.h>\n#include <linux/rom_stealth.h>\nint rom_stealth_boottime_hook_present = 1;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            ptimers_c,
+            "kernel.posix_timers.boottime",
+            "rom_stealth_get_boottime_off_for_clock(",
+            [
+                (
+                    "linux-4.4..4.14-clock_gettime",
+                    "\terror = kc->clock_get(which_clock, &kernel_tp);\n\n\tif (!error && copy_to_user(tp, &kernel_tp, sizeof (kernel_tp)))",
+                    "\terror = kc->clock_get(which_clock, &kernel_tp);\n\tif (!error)\n\t\tkernel_tp.tv_sec += rom_stealth_get_boottime_off_for_clock(which_clock);\n\n\tif (!error && copy_to_user(tp, &kernel_tp, sizeof (kernel_tp)))",
+                ),
+                (
+                    "linux-4.19..5.4-clock_gettime",
+                    "\terror = kc->clock_get(which_clock, &kernel_tp);\n\n\tif (!error && put_timespec64(&kernel_tp, tp))",
+                    "\terror = kc->clock_get(which_clock, &kernel_tp);\n\tif (!error)\n\t\tkernel_tp.tv_sec += rom_stealth_get_boottime_off_for_clock(which_clock);\n\n\tif (!error && put_timespec64(&kernel_tp, tp))",
+                ),
+                (
+                    "linux-5.10..6.12-clock_gettime",
+                    "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\n\tif (!error && put_timespec64(&kernel_tp, tp))",
+                    "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\tif (!error)\n\t\tkernel_tp.tv_sec += rom_stealth_get_boottime_off_for_clock(which_clock);\n\n\tif (!error && put_timespec64(&kernel_tp, tp))",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        if "put_old_timespec32(&kernel_tp, tp)" in ptimers_c.read_text(encoding="utf-8", errors="ignore"):
+            res.append(apply_anchor_variants(
+                ptimers_c,
+                "kernel.posix_timers.boottime32",
+                "/* rom_stealth_boottime32 */",
+                [
+                    (
+                        "linux-5.4..6.12-clock_gettime32",
+                        "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\n\tif (!error && put_old_timespec32(&kernel_tp, tp))",
+                        "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\tif (!error) /* rom_stealth_boottime32 */\n\t\tkernel_tp.tv_sec += rom_stealth_get_boottime_off_for_clock(which_clock);\n\n\tif (!error && put_old_timespec32(&kernel_tp, tp))",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+
     return res
 
 
@@ -959,9 +1053,11 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.strict_applist", "rom_stealth_is_strict_applist_current"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.statfs_scale", "rom_stealth_adjust_statfs"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.hw_vfs_block", "rs_is_hw_fingerprint_kpath"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.oem_markers", "rom_stealth_fill_oem_kstat"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.net_mac", "stealth_lookup_net_mac"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.sprop_prctl", "rom_stealth_get_sprop_prctl"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.uptime_prctl", "rom_stealth_get_uptime_off_prctl"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.boottime_clock", "rom_stealth_get_boottime_off_for_clock"),
         audit_marker(kdir / "mm/Makefile", "kernel.core", "rom_stealth_prop.o"),
         audit_marker(kdir / "security/selinux/ss/services.c", "kernel.selinux_oracle", 'strcmp(scontextp, "ksu")'),
         audit_marker(kdir / "security/selinux/selinuxfs.c", "kernel.selinux_seqno", "avd.seqno = 1U;"),
@@ -1001,4 +1097,6 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         res.append(audit_marker(kdir / "net/core/rtnetlink.c", "kernel.rtnetlink_mac", "rom_stealth_rtnl_mac"))
     if (kdir / "fs/proc_namespace.c").is_file():
         res.append(audit_marker(kdir / "fs/proc_namespace.c", "kernel.proc_namespace", "rom_stealth_hide_mount"))
+    if (kdir / "kernel/time/posix-timers.c").is_file():
+        res.append(audit_marker(kdir / "kernel/time/posix-timers.c", "kernel.posix_timers", "rom_stealth_get_boottime_off_for_clock"))
     return res

@@ -231,6 +231,14 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "\t}\n\treturn 0;\n}\n",
     )
     _write(
+        kdir / "kernel/time/posix-timers.c",
+        "#include <linux/syscalls.h>\n"
+        "SYSCALL_DEFINE2(clock_gettime, const clockid_t, which_clock, struct timespec __user *, tp)\n{\n"
+        "\terror = kc->clock_get(which_clock, &kernel_tp);\n\n"
+        "\tif (!error && copy_to_user(tp, &kernel_tp, sizeof (kernel_tp)))\n"
+        "\t\terror = -EFAULT;\n\treturn error;\n}\n",
+    )
+    _write(
         kdir / "fs/readdir.c",
         "#include <linux/fs.h>\n"
         "static int filldir(void) {\n"
@@ -1632,6 +1640,253 @@ class RomStealthTests(unittest.TestCase):
             self.assertEqual(post_audit["framework.KeyStore.no_gms_attest_block"], "OK")
             self.assertEqual(post_audit["keystore.aaid.no_gms_attest_block"], "OK")
             self.assertEqual(post_audit["keystore.service.no_gms_attest_block"], "OK")
+
+    def test_wave2_java_privacy_and_oem_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _create_synthetic_a10_k44_tree(root)
+            kdir = root / "kernel/xiaomi/sdm660"
+            fwb = root / "frameworks/base"
+
+            # Add Wave 2 kernel file: fs/proc_namespace.c (fs/open.c already includes sys_faccessat)
+            open_c = kdir / "fs/open.c"
+            _write(
+                kdir / "fs/proc_namespace.c",
+                '#include "internal.h"\n'
+                "static int show_vfsmnt(struct seq_file *m, struct vfsmount *mnt) {\n"
+                "\tstruct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };\n"
+                "\tstruct super_block *sb = mnt_path.dentry->d_sb;\n\n"
+                "\tif (sb->s_op->show_devname) { return 0; }\n\treturn 0;\n}\n"
+                "static int show_mountinfo(struct seq_file *m, struct vfsmount *mnt) {\n"
+                "\tstruct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };\n"
+                "\tint err = 0;\n\treturn err;\n}\n",
+            )
+
+            # Add Wave 2 framework fixtures
+            sp = fwb / "core/java/android/os/SystemProperties.java"
+            sp.write_text(
+                sp.read_text(encoding="utf-8")
+                + "    public static int getInt(@NonNull String key, int def) {\n"
+                + "        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n"
+                + "        return native_get_int(key, def);\n    }\n"
+                + "    public static long getLong(@NonNull String key, long def) {\n"
+                + "        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n"
+                + "        return native_get_long(key, def);\n    }\n"
+                + "    public static boolean getBoolean(@NonNull String key, boolean def) {\n"
+                + "        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n"
+                + "        return native_get_boolean(key, def);\n    }\n",
+                encoding="utf-8",
+            )
+            apm = fwb / "core/java/android/app/ApplicationPackageManager.java"
+            apm.write_text(
+                apm.read_text(encoding="utf-8")
+                + "    public InstallSourceInfo getInstallSourceInfo(String packageName) {\n"
+                + "        InstallSourceInfo info;\n"
+                + "        try {\n"
+                + "            info = mPM.getInstallSourceInfo(packageName);\n"
+                + "        } catch (RemoteException e) { throw e.rethrowFromSystemServer(); }\n"
+                + "        return info;\n    }\n",
+                encoding="utf-8",
+            )
+            wm = fwb / "wifi/java/android/net/wifi/WifiManager.java"
+            _write(
+                wm,
+                "public class WifiManager {\n"
+                "    public List<ScanResult> getScanResults() {\n"
+                "        android.util.SeempLog.record(55);\n"
+                "        return null;\n"
+                "    }\n"
+                "    public List<WifiConfiguration> getConfiguredNetworks() {\n"
+                "        try {\n            return null;\n        } catch (Exception e) { return null; }\n    }\n"
+                "}\n",
+            )
+            _write(
+                fwb / "core/java/android/hardware/display/DisplayManager.java",
+                "public final class DisplayManager {\n"
+                "    public Display getDisplay(int displayId) {\n"
+                "        synchronized (mLock) {\n"
+                "            return getOrCreateDisplayLocked(displayId, false /*assumeValid*/);\n"
+                "        }\n    }\n"
+                "    public Display[] getDisplays(String category) {\n"
+                "        synchronized (mLock) {\n"
+                "            try {\n"
+                "                return mTempDisplays.toArray(new Display[mTempDisplays.size()]);\n"
+                "            } finally {}\n        }\n    }\n}\n",
+            )
+            _write(
+                fwb / "core/java/android/hardware/display/DisplayManagerGlobal.java",
+                "public final class DisplayManagerGlobal {\n"
+                "    private void handleDisplayEvent(int displayId, int event) {\n"
+                "        synchronized (mLock) {\n        }\n    }\n}\n",
+            )
+            _write(
+                fwb / "core/java/android/content/ClipboardManager.java",
+                "public class ClipboardManager {\n"
+                "    public void setPrimaryClip(@NonNull ClipData clip) {\n        try {\n        } catch (Exception e) {}\n    }\n"
+                "    public void clearPrimaryClip() {\n        try {\n        } catch (Exception e) {}\n    }\n"
+                "    public @Nullable ClipData getPrimaryClip() {\n        try {\n            return null;\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public @Nullable ClipDescription getPrimaryClipDescription() {\n        try {\n            return null;\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public boolean hasPrimaryClip() {\n        try {\n            return false;\n        } catch (Exception e) { return false; }\n    }\n}\n",
+            )
+            _write(
+                fwb / "core/java/android/app/ActivityManager.java",
+                "public class ActivityManager {\n"
+                "    public List<RunningTaskInfo> getRunningTasks(int maxNum) {\n"
+                "        try {\n            return getTaskService().getTasks(maxNum);\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public List<RunningAppProcessInfo> getRunningAppProcesses() {\n"
+                "        try {\n            return getService().getRunningAppProcesses();\n        } catch (Exception e) { return null; }\n    }\n}\n",
+            )
+            _write(
+                fwb / "core/java/android/view/inputmethod/InputMethodManager.java",
+                "public final class InputMethodManager {\n"
+                "    public List<InputMethodInfo> getInputMethodList() {\n"
+                "        try {\n            return mService.getInputMethodList(UserHandle.myUserId());\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public List<InputMethodInfo> getEnabledInputMethodList() {\n"
+                "        try {\n            return mService.getEnabledInputMethodList(UserHandle.myUserId());\n        } catch (Exception e) { return null; }\n    }\n}\n",
+            )
+            _write(
+                fwb / "core/java/android/hardware/usb/UsbManager.java",
+                "public class UsbManager {\n"
+                "    public HashMap<String,UsbDevice> getDeviceList() {\n"
+                "        HashMap<String,UsbDevice> result = new HashMap<String,UsbDevice>();\n"
+                "        return result;\n    }\n"
+                "    public UsbAccessory[] getAccessoryList() {\n"
+                "        if (mService == null) { return null; }\n"
+                "        return null;\n    }\n}\n",
+            )
+            _write(
+                fwb / "media/java/android/media/AudioManager.java",
+                "public class AudioManager {\n"
+                "    public AudioDeviceInfo[] getDevices(int flags) {\n"
+                "        return getDevicesStatic(flags);\n    }\n}\n",
+            )
+
+            env = detect_aosp_env(str(root))
+            k_res = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            self.assertEqual(k_res["kernel.fs_open.faccessat_oem"], "APPLIED")
+            self.assertEqual(k_res["kernel.proc_namespace.show_vfsmnt"], "APPLIED")
+            self.assertEqual(k_res["kernel.proc_namespace.show_mountinfo"], "APPLIED")
+            self.assertIn("rom_stealth_open_oem_marker_file", open_c.read_text(encoding="utf-8"))
+
+            f_res = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            for comp in [
+                "framework.APM.getInstallSourceInfo",
+                "framework.SystemProperties.getInt",
+                "framework.SystemProperties.getLong",
+                "framework.SystemProperties.getBoolean",
+                "framework.WifiManager.getConfiguredNetworks",
+                "framework.DisplayManager.hide_virtual",
+                "framework.DisplayManager.hide_virtual_single",
+                "framework.DisplayManagerGlobal.suppress_virtual_events",
+                "framework.ClipboardManager.setPrimaryClip",
+                "framework.ClipboardManager.clearPrimaryClip",
+                "framework.ClipboardManager.getPrimaryClip",
+                "framework.ClipboardManager.getPrimaryClipDescription",
+                "framework.ClipboardManager.hasPrimaryClip",
+                "framework.ActivityManager.getRunningTasks",
+                "framework.ActivityManager.getRunningAppProcesses",
+                "framework.InputMethodManager.getInputMethodList",
+                "framework.InputMethodManager.getEnabledInputMethodList",
+                "framework.UsbManager.getDeviceList",
+                "framework.UsbManager.getAccessoryList",
+                "framework.AudioManager.getDevices",
+            ]:
+                self.assertEqual(f_res[comp], "APPLIED", f"{comp} got {f_res.get(comp)}")
+
+            # Idempotent second pass -> ALREADY and audit -> all OK
+            f_res2 = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res2["framework.ClipboardManager.getPrimaryClip"], "ALREADY")
+            self.assertEqual(f_res2["framework.DisplayManagerGlobal.suppress_virtual_events"], "ALREADY")
+            self.assertEqual(f_res2["framework.AudioManager.getDevices"], "ALREADY")
+
+            k_aud = {r.component: r.status for r in audit_kernel(env)}
+            self.assertEqual(k_aud["kernel.core.oem_markers"], "OK")
+            self.assertEqual(k_aud["kernel.proc_namespace"], "OK")
+
+            f_aud = {r.component: r.status for r in audit_framework(env)}
+            for comp in [
+                "framework.DisplayManager.hide_virtual",
+                "framework.DisplayManager.hide_virtual_single",
+                "framework.DisplayManagerGlobal.suppress_virtual_events",
+                "framework.ClipboardManager.getPrimaryClip",
+                "framework.ActivityManager.getRunningTasks",
+                "framework.ActivityManager.getRunningAppProcesses",
+                "framework.InputMethodManager.getInputMethodList",
+                "framework.UsbManager.getDeviceList",
+                "framework.AudioManager.getDevices",
+            ]:
+                self.assertEqual(f_aud[comp], "OK", f"audit {comp} got {f_aud.get(comp)}")
+
+    def test_v39_battery_sticky_and_kernel_boottime_consistency(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir = _create_synthetic_a13_k510_tree(root)
+            _write(
+                kdir / "kernel/time/posix-timers.c",
+                "#include <linux/syscalls.h>\n"
+                "SYSCALL_DEFINE2(clock_gettime, const clockid_t, which_clock, struct __kernel_timespec __user *, tp)\n{\n"
+                "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\n"
+                "\tif (!error && put_timespec64(&kernel_tp, tp))\n"
+                "\t\terror = -EFAULT;\n\treturn error;\n}\n"
+                "SYSCALL_DEFINE2(clock_gettime32, const clockid_t, which_clock, struct old_timespec32 __user *, tp)\n{\n"
+                "\terror = kc->clock_get_timespec(which_clock, &kernel_tp);\n\n"
+                "\tif (!error && put_old_timespec32(&kernel_tp, tp))\n"
+                "\t\terror = -EFAULT;\n\treturn error;\n}\n",
+            )
+            fwb = root / "frameworks/base"
+            _write(
+                fwb / "services/core/java/com/android/server/am/ActivityManagerService.java",
+                "public class ActivityManagerService {\n"
+                "    void registerReceiver() {\n"
+                "        // The first sticky in the list is returned directly back to the client.\n"
+                "        Intent sticky = allSticky != null ? allSticky.get(0).intent : null;\n"
+                "    }\n}\n",
+            )
+            _write(
+                fwb / "core/jni/android_os_SystemClock.cpp",
+                "#include <string.h>\n"
+                "/*\n * JNI registration.\n */\n"
+                "static const JNINativeMethod gMethods[] = {\n"
+                '    { "elapsedRealtime", "()J", (void*) elapsedRealtime },\n'
+                '    { "elapsedRealtimeNanos", "()J", (void*) elapsedRealtimeNano },\n};\n',
+            )
+            env = detect_aosp_env(str(root))
+            k_res = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            self.assertEqual(k_res["kernel.posix_timers.boottime"], "APPLIED")
+            self.assertEqual(k_res["kernel.posix_timers.flag"], "APPLIED")
+            self.assertEqual(k_res["kernel.posix_timers.boottime32"], "APPLIED")
+            self.assertEqual(k_res["kernel.prctl"], "APPLIED")
+            pt_txt = (kdir / "kernel/time/posix-timers.c").read_text(encoding="utf-8")
+            self.assertIn("int rom_stealth_boottime_hook_present = 1;", pt_txt)
+            self.assertEqual(pt_txt.count("rom_stealth_get_boottime_off_for_clock("), 2)
+
+            s_res = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            self.assertEqual(s_res["services.AMS.usb_sanitize"], "APPLIED")
+            ams_txt = (fwb / "services/core/java/com/android/server/am/ActivityManagerService.java").read_text(encoding="utf-8")
+            self.assertIn("android.intent.action.BATTERY_CHANGED", ams_txt)
+            self.assertIn('clean.putExtra("plugged", 1);', ams_txt)
+
+            f_res = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res["framework.SystemClock.jni.helpers"], "APPLIED")
+            sc_txt = (fwb / "core/jni/android_os_SystemClock.cpp").read_text(encoding="utf-8")
+            self.assertIn("g_rs_clock_flags", sc_txt)
+            self.assertIn("(kflags & 1U) ? 0LL : off", sc_txt)
+
+            # Second pass idempotency
+            k_res2 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            self.assertEqual(k_res2["kernel.posix_timers.boottime"], "ALREADY")
+            self.assertEqual(k_res2["kernel.posix_timers.boottime32"], "ALREADY")
+            s_res2 = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            self.assertEqual(s_res2["services.AMS.usb_sanitize"], "ALREADY")
+            f_res2 = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res2["framework.SystemClock.jni.helpers"], "ALREADY")
+
+            # Audit passes
+            k_aud = {r.component: r.status for r in audit_kernel(env)}
+            self.assertEqual(k_aud["kernel.posix_timers"], "OK")
+            self.assertEqual(k_aud["kernel.core.boottime_clock"], "OK")
+            s_aud = {r.component: r.status for r in audit_services(env)}
+            self.assertEqual(s_aud["services.AMS.usb_sanitize"], "OK")
 
 
 if __name__ == "__main__":

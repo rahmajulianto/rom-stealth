@@ -616,7 +616,14 @@ write_preset() {
                         Samsung) HARDWARE="qcom"; PLATFORM="taro"; CPU_HW="Qualcomm_Technologies,_Inc_SM8450"; RAM_MB="8192"; DEF_INST="com.android.vending" ;;
                         Infinix|TECNO|Advan) HARDWARE="mt6877"; PLATFORM="mt6877"; CPU_HW="MT6877V/ZA"; RAM_MB="6144"; DEF_INST="com.android.vending" ;;
                         HUAWEI)  HARDWARE="kirin990"; PLATFORM="kirin990"; CPU_HW="Hisilicon_Kirin990"; RAM_MB="8192"; DEF_INST="com.huawei.appmarket" ;;
-                        *)       HARDWARE="qcom"; PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA"; RAM_MB="8192"; DEF_INST="com.android.vending" ;;
+                        *)
+                            HARDWARE="qcom"
+                            DEF_INST="com.android.vending"
+                            case "$DB_FP" in
+                                *:10/*|*:9/*) PLATFORM="sm6150"; CPU_HW="Qualcomm_Technologies,_Inc_SM6150"; RAM_MB="6144" ;;
+                                *)            PLATFORM="lahaina"; CPU_HW="Qualcomm_Technologies,_Inc_LAHAINA"; RAM_MB="8192" ;;
+                            esac
+                            ;;
                     esac
                 fi
             else
@@ -742,6 +749,8 @@ write_sprop_file() {
         gs101)    BBAND="g5123b-102855-230614-B-10339972" ;;
         mt6877)   BBAND="MOLY.NR15.R3.MP.V118.P12,MOLY.NR15.R3.MP.V118.P12" ;;
         kirin990) BBAND="21C20B369S000C000,21C20B369S000C000" ;;
+        sm6150)   BBAND="MPSS.AT.4.3.c2-00084-SM6150_GEN_PACK-1,MPSS.AT.4.3.c2-00084-SM6150_GEN_PACK-1" ;;
+        taro)     BBAND="S901EXXU4CWG5,S901EXXU4CWG5" ;;
         *)        BBAND="MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1,MPSS.HI.4.3.1-01245-LAHAINA_GEN_PACK-1" ;;
     esac
 
@@ -812,6 +821,16 @@ write_sprop_file() {
                 for pfx in ro.build ro.system.build ro.vendor.build ro.product.build ro.system_ext.build ro.odm.build ro.bootimage.build; do
                     printf '%s.version.release=%s\n%s.version.release_or_codename=%s\n' "$pfx" "$FP_REL" "$pfx" "$FP_REL"
                 done
+                local FP_MAJ="${FP_REL%%.*}" SPATCH="2020-05-05"
+                case "$FP_MAJ" in
+                    14|15|16) SPATCH="2024-03-05" ;;
+                    13)       SPATCH="2023-04-05" ;;
+                    12)       SPATCH="2022-04-05" ;;
+                    11)       SPATCH="2021-04-05" ;;
+                    10)       SPATCH="2020-05-05" ;;
+                    9)        SPATCH="2019-05-05" ;;
+                esac
+                printf 'ro.build.version.security_patch=%s\nro.vendor.build.security_patch=%s\n' "$SPATCH" "$SPATCH"
             fi
             if [ -n "$FP_ID" ]; then
                 printf 'ro.build.display.id=%s\n' "$FP_ID"
@@ -846,6 +865,15 @@ publish_profile() {
     PDIR="$STORE/$PKG"
     CONF="$PDIR/$PROF/profile.conf"
     [ -f "$CONF" ] || return 1
+
+    # Self-heal legacy INSTALLER_PKG mismatch on existing non-Huawei profiles
+    local CUR_BRAND CUR_INST
+    CUR_BRAND="$(sed -n 's/^BRAND=//p' "$CONF" | head -n 1 | tr 'A-Z' 'a-z')"
+    CUR_INST="$(sed -n 's/^INSTALLER_PKG=//p' "$CONF" | head -n 1)"
+    if [ "$CUR_INST" = "com.huawei.appmarket" ] && [ "$CUR_BRAND" != "huawei" ] && [ "$CUR_BRAND" != "honor" ]; then
+        sed -i 's/^INSTALLER_PKG=.*/INSTALLER_PKG=com.android.vending/' "$CONF" 2>/dev/null
+    fi
+
     UID_NUM="$(get_pkg_uid "$PKG")"
     cp -f "$CONF" "$PUB/$PKG.conf"
     chmod 600 "$PUB/$PKG.conf" 2>/dev/null
@@ -913,14 +941,15 @@ publish_profile() {
         RAM_VAL="$(sed -n 's/^RAM_MB=//p' "$CONF" | head -n 1)"
         STOR_VAL="$(sed -n 's/^STORAGE_GB=//p' "$CONF" | head -n 1)"
         HW_VAL="$(sed -n 's/^CPU_HW=//p' "$CONF" | head -n 1)"
+        BRAND_VAL="$(sed -n 's/^BRAND=//p' "$CONF" | head -n 1 | tr 'A-Z' 'a-z')"
         if [ -w "$KERNEL_MAP" ]; then
             if [ "${DN_VAL:-1}" = "1" ] && [ -n "$SOC_HEX" ]; then
                 if [ "$PRESET_VAL" = "stock" ]; then
                     detect_host_device
-                    printf '%s|%s|%s|%s|%s|%s||0\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                    printf '%s|%s|%s|%s|%s|%s||0|\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
                 else
                     [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
-                    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" "$SPROP_PATH" "${STOR_VAL:-0}" > "$KERNEL_MAP" 2>/dev/null
+                    printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" "$SPROP_PATH" "${STOR_VAL:-0}" "$BRAND_VAL" > "$KERNEL_MAP" 2>/dev/null
                 fi
             else
                 printf '%s|\n' "$UID_NUM" > "$KERNEL_MAP" 2>/dev/null
