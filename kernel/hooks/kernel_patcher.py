@@ -218,12 +218,12 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-5.8+-do_faccessat",
                     "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\n\tif (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))\n\t\treturn -EINVAL;",
-                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\n\tif (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~(F_OK | R_OK)) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\n\tif (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~S_IROTH) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
                 ),
                 (
                     "linux-4.4..5.4-sys_faccessat",
                     "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;",
-                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~(F_OK | R_OK)) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
+                    "\tif (mode & ~S_IRWXO)\t/* where's F_OK, X_OK, W_OK, R_OK? */\n\t\treturn -EINVAL;\n\tif (unlikely(rom_stealth_is_blocked_name(filename)))\n\t\treturn -ENOENT;\n\tif (unlikely((mode & ~S_IROTH) == 0 && rom_stealth_is_matching_oem_name(filename)))\n\t\treturn 0;",
                 ),
             ],
             dry_run=dry_run,
@@ -518,11 +518,6 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         "rom_stealth_get_uptime_off_prctl(arg2, arg3)",
         [
             (
-                "linux-4.4..6.12-prctl-fresh",
-                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{",
-                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
-            ),
-            (
                 "linux-4.4..6.12-prctl-upgrade-v39",
                 "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
                 "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
@@ -536,6 +531,11 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 "linux-4.4..6.12-prctl-upgrade-v32",
                 "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}",
                 "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+            ),
+            (
+                "linux-4.4..6.12-prctl-fresh",
+                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{",
+                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
             ),
         ],
         dry_run=dry_run,
