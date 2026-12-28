@@ -346,9 +346,7 @@ static bool parse_hex_32(const char *hex, uint8_t out[32]) {
     return true;
 }
 
-static bool load_conf_file(const char *path) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
+static bool load_conf_stream(FILE *f) {
     char line[256];
     g_ov_count = 0;
     g_is_stock = false;
@@ -387,6 +385,7 @@ static bool load_conf_file(const char *path) {
             add_ov("ro.product.odm.model", v);
             add_ov("ro.product.product.model", v);
             add_ov("ro.product.system_ext.model", v);
+            add_ov("ro.product.marketname", v);
             add_ov("persist.sys.exif.model", v);
             add_ov("persist.vendor.camera.exif.model", v);
             add_ov("net.bt.name", v);
@@ -550,6 +549,24 @@ static bool load_conf_file(const char *path) {
     }
 
     return g_ov_count > 0;
+}
+
+static bool load_conf_file(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    return load_conf_stream(f);
+}
+
+static bool load_conf_from_kernel_prctl(char *out_buf, size_t out_max, size_t *out_len) {
+    if (!out_buf || out_max < 16) return false;
+    long n = stealth_raw_syscall6(__NR_prctl, (long)0x53544C54UL,
+                                  (long)out_buf, (long)out_max, 0, 0, 0);
+    if (n <= 0 || (size_t)n >= out_max) return false;
+    out_buf[n] = 0;
+    if (out_len) *out_len = (size_t)n;
+    FILE *mf = fmemopen(out_buf, (size_t)n, "r");
+    if (!mf) return false;
+    return load_conf_stream(mf);
 }
 
 static bool is_render_thread(void) {
@@ -1294,13 +1311,26 @@ static FILE *hook_fopen(const char *path, const char *mode) {
 
 int stealth_prop_init(const char *conf_path) {
     pthread_mutex_lock(&g_lock);
+    bool loaded_from_kernel = false;
     if (conf_path && conf_path[0]) {
         snprintf(g_conf_path, sizeof(g_conf_path), "%s", conf_path);
         if (!load_conf_file(conf_path)) {
-            g_conf_path[0] = 0;
+            static char kconf_buf[16384];
+            if (load_conf_from_kernel_prctl(kconf_buf, sizeof(kconf_buf), NULL)) {
+                loaded_from_kernel = true;
+            } else {
+                g_conf_path[0] = 0;
+                pthread_mutex_unlock(&g_lock);
+                return 0;
+            }
+        }
+    } else {
+        static char kconf_buf[16384];
+        if (!load_conf_from_kernel_prctl(kconf_buf, sizeof(kconf_buf), NULL)) {
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
+        loaded_from_kernel = true;
     }
     {
         uint64_t koff = 0;
@@ -1351,7 +1381,7 @@ int stealth_prop_init(const char *conf_path) {
         if (sym_fopen) patch_arm64_abs_jmp((uintptr_t)sym_fopen, (uintptr_t)hook_fopen);
         g_hooked = true;
     }
-    if (g_conf_path[0]) write_spoof_buildprop_file(g_conf_path);
+    if (g_conf_path[0] && !loaded_from_kernel) write_spoof_buildprop_file(g_conf_path);
     pthread_mutex_unlock(&g_lock);
     return g_ov_count;
 }
@@ -1392,7 +1422,20 @@ static void stealth_auto_ctor(void) {
     snprintf(path, sizeof(path), "/data/data/%s/.stealth_profile.conf", cmd);
     if (access(path, R_OK) == 0) {
         stealth_prop_init(path);
+    } else {
+        stealth_prop_init(NULL);
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_android_app_StealthProfileHook_nativeReadKernelConf(JNIEnv *env, jclass clazz) {
+    (void)clazz;
+    char kconf_buf[16384];
+    long n = stealth_raw_syscall6(__NR_prctl, (long)0x53544C54UL,
+                                  (long)kconf_buf, (long)sizeof(kconf_buf), 0, 0, 0);
+    if (n <= 0 || (size_t)n >= sizeof(kconf_buf)) return NULL;
+    kconf_buf[n] = 0;
+    return (*env)->NewStringUTF(env, kconf_buf);
 }
 
 JNIEXPORT jint JNICALL

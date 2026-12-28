@@ -521,6 +521,33 @@ def _create_synthetic_a10_k44_tree(root: Path) -> Path:
         "        Intent sticky = allSticky != null ? allSticky.get(0) : null;\n    }\n}\n",
     )
     _write(
+        fwb / "services/core/java/com/android/server/am/ProcessList.java",
+        "public final class ProcessList {\n"
+        "    void addProcessLocked(ProcessRecord proc) {\n"
+        "        if (proc.isolated) {\n            mIsolatedProcesses.put(proc.uid, proc);\n        }\n    }\n"
+        "    void removeProcessLocked(int uid) {\n"
+        "        mIsolatedProcesses.remove(uid);\n    }\n}\n",
+    )
+    _write(
+        fwb / "core/java/android/net/NetworkCapabilities.java",
+        "public final class NetworkCapabilities {\n"
+        "    public boolean hasTransport(@Transport int transportType) {\n"
+        "        return isValidTransport(transportType) && ((mTransportTypes & (1 << transportType)) != 0);\n"
+        "    }\n}\n",
+    )
+    _write(
+        kdir / "net/ipv4/tcp_ipv4.c",
+        "#include <net/tcp.h>\n"
+        "static int tcp4_seq_show(struct seq_file *seq, void *v)\n{\n"
+        "\tif (v == SEQ_START_TOKEN) {\n"
+        "\t\tseq_puts(seq, \"  sl  local_address rem_address   st tx_queue \"\n"
+        "\t\t\t   \"rx_queue tr tm->when retrnsmt   uid  timeout \"\n"
+        "\t\t\t   \"inode\");\n"
+        "\t\tgoto out;\n"
+        "\t}\n"
+        "out:\n\treturn 0;\n}\n",
+    )
+    _write(
         root / "system/sepolicy/public/app.te",
         "neverallow { domain -appdomain -installd -system_server } app_data_file:file write;\n",
     )
@@ -769,6 +796,13 @@ class RomStealthTests(unittest.TestCase):
                 results = audit_fn(env)
                 fails = [r for r in results if r.status != "OK"]
                 self.assertEqual(fails, [], f"Audit failures in {audit_fn.__name__}: {fails}")
+
+            # Verify v39.1 7-app hardening hooks landed in synthetic A10 + K4.4 tree
+            self.assertIn("rom_stealth_get_conf_data_prctl", (env.kernel_dir / "kernel/sys.c").read_text(encoding="utf-8"))
+            self.assertIn("rom_stealth_hide_tcp4", (env.kernel_dir / "net/ipv4/tcp_ipv4.c").read_text(encoding="utf-8"))
+            self.assertIn("shouldHideVpn()", (root / "frameworks/base/core/java/android/net/NetworkCapabilities.java").read_text(encoding="utf-8"))
+            self.assertIn("rom_stealth_isolated_add", (root / "frameworks/base/services/core/java/com/android/server/am/ProcessList.java").read_text(encoding="utf-8"))
+            self.assertIn("0x53544C53U", (root / "bionic/libc/system_properties/system_properties.cpp").read_text(encoding="utf-8"))
 
     def test_linux61_android14_universal_and_mock_location_stack(self) -> None:
         with tempfile.TemporaryDirectory() as td:

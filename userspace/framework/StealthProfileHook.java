@@ -70,6 +70,7 @@ public final class StealthProfileHook {
     private static final int SAFE_PARCEL_OBJECT_MAGIC = 0x4F45;
 
     private static native int nativeApplyConfig(String confPath);
+    private static native String nativeReadKernelConf();
 
     private StealthProfileHook() {}
 
@@ -347,6 +348,10 @@ public final class StealthProfileHook {
 
     public static boolean shouldHideMockLocation() {
         return sEnrolled && sHideMock && isUserAppProcess();
+    }
+
+    public static boolean shouldHideVpn() {
+        return sEnrolled && isUserAppProcess();
     }
 
     public static android.os.Bundle sanitizeLocationExtras(android.os.Bundle extras) {
@@ -688,11 +693,21 @@ public final class StealthProfileHook {
         if ("adb_enabled".equals(name) || "adb_wifi_enabled".equals(name) ||
             "development_settings_enabled".equals(name) || "mock_location".equals(name) ||
             "stay_on_while_plugged_in".equals(name) || "wait_for_debugger".equals(name) ||
-            "usb_mass_storage_enabled".equals(name)) {
+            "usb_mass_storage_enabled".equals(name) || "install_non_market_apps".equals(name) ||
+            "accessibility_enabled".equals(name)) {
             return "0";
         }
-        if ("mock_location_app".equals(name)) {
+        if ("device_provisioned".equals(name)) {
+            return "1";
+        }
+        if ("mock_location_app".equals(name) || "enabled_accessibility_services".equals(name)) {
             return "";
+        }
+        if ("default_input_method".equals(name) && sStrictApplist) {
+            if (value != null && !value.startsWith("com.google.android.inputmethod.")
+                    && !value.startsWith("com.android.inputmethod.")) {
+                return "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+            }
         }
         if ("volume_music_remote_submix".equals(name) ||
             name.startsWith("volume_music_remote_submix_")) {
@@ -722,11 +737,22 @@ public final class StealthProfileHook {
         if ("sys.usb.ffs.ready".equals(key)) {
             return "0";
         }
-        if ("ro.debuggable".equals(key) || "service.adb.root".equals(key)) {
+        if ("ro.debuggable".equals(key) || "service.adb.root".equals(key) ||
+            "ro.allow.mock.location".equals(key) || "ro.kernel.qemu".equals(key)) {
             return "0";
         }
-        if ("ro.secure".equals(key)) {
+        if ("ro.secure".equals(key) || "ro.build.selinux".equals(key) ||
+            "ro.boot.flash.locked".equals(key)) {
             return "1";
+        }
+        if ("ro.boot.selinux".equals(key)) {
+            return "enforcing";
+        }
+        if ("ro.boot.verifiedbootstate".equals(key)) {
+            return "green";
+        }
+        if ("ro.boot.vbmeta.device_state".equals(key)) {
+            return "locked";
         }
         if ("init.svc.adbd".equals(key)) {
             return "stopped";
@@ -891,22 +917,32 @@ public final class StealthProfileHook {
         boolean tgtHuawei = "huawei".equals(targetBrandLow) || "honor".equals(targetBrandLow);
 
         if (!tgtXiaomi && (key.startsWith("ro.ril.miui.") || key.startsWith("ro.miui.") ||
-                key.startsWith("persist.sys.miui.") || key.startsWith("ro.vendor.miui."))) {
+                key.startsWith("ro.mi.os.") || key.startsWith("persist.sys.miui.") ||
+                key.startsWith("ro.vendor.miui."))) {
             return true;
         }
         if (!tgtSamsung && (key.startsWith("ro.csc.") || key.startsWith("ro.samsung.") ||
+                key.startsWith("ro.build.version.oneui") ||
                 key.startsWith("ro.boot.knox") || key.startsWith("ro.security.vaultkeeper"))) {
             return true;
         }
         if (!tgtOplus && (key.startsWith("ro.oplus.") || key.startsWith("ro.oppo.") ||
-                key.startsWith("ro.vendor.oplus.") || key.startsWith("ro.realme."))) {
+                key.startsWith("ro.vendor.oplus.") || key.startsWith("ro.build.version.oplusrom") ||
+                key.startsWith("ro.build.version.opporom") || key.startsWith("ro.realme."))) {
             return true;
         }
         if (!tgtVivo && (key.startsWith("ro.vivo.") || key.startsWith("persist.vivo."))) {
             return true;
         }
         if (!tgtHuawei && (key.startsWith("ro.huawei.") || key.startsWith("ro.hw.") ||
+                key.startsWith("ro.build.version.emui") || key.startsWith("ro.build.version.magic") ||
                 key.startsWith("ro.config.hw_"))) {
+            return true;
+        }
+        if (key.startsWith("ro.gn.") || key.startsWith("ro.smartisan.") ||
+                key.startsWith("ro.lenovo.") || key.startsWith("ro.letv.") ||
+                key.startsWith("ro.yunos.") || key.startsWith("ro.aliyun.") ||
+                key.startsWith("ro.sys.aliyun.")) {
             return true;
         }
         return false;
@@ -1438,31 +1474,53 @@ public final class StealthProfileHook {
         }
         String confPath = "/data/data/" + packageName + "/.stealth_profile.conf";
         File cf = new File(confPath);
+        Map<String, String> map = new HashMap<>();
+        boolean fromKernelPrctl = false;
         if (!cf.exists() || !cf.canRead()) {
             // Isolated AppZygote / isolatedProcess services (UID 90000-99999) cannot read /data/data/<pkg>/
-            // directly. Keep safe stock defensive stealth active so Display/Settings/Location/USB checks stay clean.
+            // directly. Pull the owner profile config via kernel prctl(0x53544C54U) so isolated SDKs
+            // receive the exact same spoofed identity as the main process without relaxing SELinux.
             if (Process.isIsolated()) {
-                sEnrolled = true;
-                sStock = true;
-                sHideApplist = true;
-                sStrictApplist = true;
-                sHideMock = true;
-                sClipGuard = true;
-                sIsolateStorage = true;
-            }
-            return;
-        }
-        Map<String, String> map = new HashMap<>();
-        try (BufferedReader br = new BufferedReader(new FileReader(cf))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                int eq = line.indexOf('=');
-                if (eq > 0) {
-                    map.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                String kconf = null;
+                try {
+                    System.loadLibrary("android_prop_compat");
+                    kconf = nativeReadKernelConf();
+                } catch (Throwable ignored) {}
+                if (!TextUtils.isEmpty(kconf)) {
+                    for (String line : kconf.split("\n")) {
+                        int eq = line.indexOf('=');
+                        if (eq > 0) {
+                            map.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                        }
+                    }
+                    fromKernelPrctl = !map.isEmpty();
                 }
+                if (!fromKernelPrctl) {
+                    sEnrolled = true;
+                    sStock = true;
+                    sHideApplist = true;
+                    sStrictApplist = true;
+                    sHideMock = true;
+                    sClipGuard = true;
+                    sIsolateStorage = true;
+                    return;
+                }
+            } else {
+                return;
             }
-        } catch (Throwable ignored) {
-            return;
+        }
+        if (!fromKernelPrctl) {
+            try (BufferedReader br = new BufferedReader(new FileReader(cf))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    int eq = line.indexOf('=');
+                    if (eq > 0) {
+                        map.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                    }
+                }
+            } catch (Throwable ignored) {
+                return;
+            }
         }
 
         sEnrolled = true;
@@ -1611,6 +1669,7 @@ public final class StealthProfileHook {
                 putProp("ro.product.odm.model", model);
                 putProp("ro.product.product.model", model);
                 putProp("ro.product.system_ext.model", model);
+                putProp("ro.product.marketname", model);
             }
             if (!TextUtils.isEmpty(device)) {
                 setBuildField(Build.class, "DEVICE", device);

@@ -1091,6 +1091,36 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
         reference_patch=f"{REF_DIR}/fwb_AdbDebuggingManager.patch",
     ))
 
+    # 8. ProcessList.java: propagate isolatedProcess UID -> owner UID to /proc/stealth_uid_map
+    pl = fwb / "services/core/java/com/android/server/am/ProcessList.java"
+    if pl.is_file():
+        res.append(apply_anchor_variants(
+            pl,
+            "services.ProcessList.isolated_add",
+            "/* rom_stealth_isolated_add */",
+            [
+                (
+                    "aosp10..14-mIsolatedProcesses-put",
+                    "        if (proc.isolated) {\n            mIsolatedProcesses.put(proc.uid, proc);\n        }",
+                    "        if (proc.isolated) {\n            mIsolatedProcesses.put(proc.uid, proc);\n            /* rom_stealth_isolated_add */\n            if (proc.info != null && proc.info.uid >= Process.FIRST_APPLICATION_UID) {\n                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(\"/proc/stealth_uid_map\")) {\n                    String line = \"iso:\" + proc.uid + \":\" + proc.info.uid + \"\\n\";\n                    fos.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));\n                } catch (Throwable ignored) {}\n            }\n        }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            pl,
+            "services.ProcessList.isolated_remove",
+            "/* rom_stealth_isolated_del */",
+            [
+                (
+                    "aosp10..14-mIsolatedProcesses-remove",
+                    "        mIsolatedProcesses.remove(uid);",
+                    "        /* rom_stealth_isolated_del */\n        if (mIsolatedProcesses.get(uid) != null) {\n            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(\"/proc/stealth_uid_map\")) {\n                String line = \"iso_del:\" + uid + \"\\n\";\n                fos.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));\n            } catch (Throwable ignored) {}\n        }\n        mIsolatedProcesses.remove(uid);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
@@ -1107,6 +1137,8 @@ def audit_services(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "services/core/java/com/android/server/am/ActivityManagerService.java", "services.AMS.strict_applist", "KEY_STRICT_APPLIST_APPS"),
         audit_marker(fwb / "services/core/java/com/android/server/adb/AdbService.java", "services.AdbService", "RomStealth.KEY_AUTO_ADB"),
         audit_marker(fwb / "services/core/java/com/android/server/adb/AdbDebuggingManager.java", "services.AdbDebuggingManager", "Auto-approving ADB host key"),
+        audit_marker(fwb / "services/core/java/com/android/server/am/ProcessList.java", "services.ProcessList.isolated_add", "rom_stealth_isolated_add"),
+        audit_marker(fwb / "services/core/java/com/android/server/am/ProcessList.java", "services.ProcessList.isolated_remove", "rom_stealth_isolated_del"),
     ]
     lms = fwb / "services/core/java/com/android/server/location/LocationManagerService.java"
     if not lms.is_file():

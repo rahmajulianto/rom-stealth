@@ -490,7 +490,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         reference_patch=f"{REF_DIR}/net_unix_af_unix.c.patch",
     ))
 
-    # 10. kernel/sys.c: prctl(0x53544C50U..52U) bridge + getpriority(PRIO_USER) UID side-channel hide
+    # 10. kernel/sys.c: prctl(0x53544C50U..54U) bridge + getpriority(PRIO_USER) UID side-channel hide
     sys_c = kdir / "kernel/sys.c"
     res.append(_add_include(sys_c, "kernel.prctl", "#include <linux/rom_stealth.h>", ["#include <linux/syscalls.h>"], dry_run))
     res.append(apply_anchor_variants(
@@ -515,27 +515,32 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
     res.append(apply_anchor_variants(
         sys_c,
         "kernel.prctl",
-        "rom_stealth_get_uptime_off_prctl(arg2, arg3)",
+        "rom_stealth_get_conf_data_prctl(arg2, arg3)",
         [
+            (
+                "linux-4.4..6.12-prctl-upgrade-v391",
+                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);\n\tif (option == 0x53544C53U)\n\t\treturn rom_stealth_get_sprop_data_prctl(arg2, arg3);\n\tif (option == 0x53544C54U)\n\t\treturn rom_stealth_get_conf_data_prctl(arg2, arg3);",
+            ),
             (
                 "linux-4.4..6.12-prctl-upgrade-v39",
                 "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2);",
-                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+                "\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);\n\tif (option == 0x53544C53U)\n\t\treturn rom_stealth_get_sprop_data_prctl(arg2, arg3);\n\tif (option == 0x53544C54U)\n\t\treturn rom_stealth_get_conf_data_prctl(arg2, arg3);",
             ),
             (
                 "linux-4.4..6.12-prctl-upgrade-v33",
                 "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);",
-                "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+                "\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);\n\tif (option == 0x53544C53U)\n\t\treturn rom_stealth_get_sprop_data_prctl(arg2, arg3);\n\tif (option == 0x53544C54U)\n\t\treturn rom_stealth_get_conf_data_prctl(arg2, arg3);",
             ),
             (
                 "linux-4.4..6.12-prctl-upgrade-v32",
                 "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}",
-                "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+                "\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);\n\tif (option == 0x53544C53U)\n\t\treturn rom_stealth_get_sprop_data_prctl(arg2, arg3);\n\tif (option == 0x53544C54U)\n\t\treturn rom_stealth_get_conf_data_prctl(arg2, arg3);",
             ),
             (
                 "linux-4.4..6.12-prctl-fresh",
                 "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{",
-                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);",
+                "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,\n\t\tunsigned long, arg4, unsigned long, arg5)\n{\n\tif (option == 0x53544C50U) {\n\t\tu32 ruid = from_kuid(&init_user_ns, current_uid());\n\t\tif (ruid == 0 || ruid == 1000)\n\t\t\treturn rom_stealth_dev_prctl(arg2, arg3);\n\t\treturn -EINVAL;\n\t}\n\tif (option == 0x53544C51U)\n\t\treturn rom_stealth_get_sprop_prctl(arg2, arg3);\n\tif (option == 0x53544C52U)\n\t\treturn rom_stealth_get_uptime_off_prctl(arg2, arg3);\n\tif (option == 0x53544C53U)\n\t\treturn rom_stealth_get_sprop_data_prctl(arg2, arg3);\n\tif (option == 0x53544C54U)\n\t\treturn rom_stealth_get_conf_data_prctl(arg2, arg3);",
             ),
         ],
         dry_run=dry_run,
@@ -1036,6 +1041,24 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 dry_run=dry_run,
             ))
 
+    # 25. net/ipv4/tcp_ipv4.c: hide Frida/ADB local TCP ports in /proc/net/tcp from HIDE_DEV apps
+    tcp4_c = kdir / "net/ipv4/tcp_ipv4.c"
+    if tcp4_c.is_file():
+        res.append(_add_include(tcp4_c, "kernel.proc_net_tcp", "#include <linux/rom_stealth.h>", ["#include <net/tcp.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            tcp4_c,
+            "kernel.proc_net_tcp",
+            "/* rom_stealth_hide_tcp4 */",
+            [
+                (
+                    "linux-4.4..6.12-tcp4_seq_show",
+                    "\tif (v == SEQ_START_TOKEN) {\n\t\tseq_puts(seq, \"  sl  local_address rem_address   st tx_queue \"\n\t\t\t   \"rx_queue tr tm->when retrnsmt   uid  timeout \"\n\t\t\t   \"inode\");\n\t\tgoto out;\n\t}",
+                    "\tif (v == SEQ_START_TOKEN) {\n\t\tseq_puts(seq, \"  sl  local_address rem_address   st tx_queue \"\n\t\t\t   \"rx_queue tr tm->when retrnsmt   uid  timeout \"\n\t\t\t   \"inode\");\n\t\tgoto out;\n\t}\n\t/* rom_stealth_hide_tcp4 */\n\tif (rom_stealth_is_hide_dev_current() && sk->sk_state != TCP_TIME_WAIT && sk->sk_state != TCP_NEW_SYN_RECV) {\n\t\tu16 _rs_sp = inet_sk(sk)->inet_num;\n\t\tu16 _rs_dp = ntohs(inet_sk(sk)->inet_dport);\n\t\tif (_rs_sp == 27042 || _rs_dp == 27042 || _rs_sp == 27043 || _rs_dp == 27043 || _rs_sp == 5555 || _rs_dp == 5555)\n\t\t\treturn SEQ_SKIP;\n\t}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
@@ -1073,7 +1096,7 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "fs/proc/array.c", "kernel.proc_tracerpid", "rom_stealth_tracer_pid"),
         audit_marker(kdir / "net/unix/af_unix.c", "kernel.jdwp_socket", "jdwp-control"),
         audit_marker(kdir / "kernel/sys.c", "kernel.getpriority_uid", "rom_stealth_is_strict_applist_current()"),
-        audit_marker(kdir / "kernel/sys.c", "kernel.prctl", "0x53544C52U"),
+        audit_marker(kdir / "kernel/sys.c", "kernel.prctl", "0x53544C54U"),
         audit_marker(kdir / "drivers/base/soc.c", "kernel.soc_identity", "stealth_lookup_hw"),
         audit_marker(kdir / "arch/arm64/kernel/cpuinfo.c", "kernel.arm64_cpuinfo", "stealth_lookup_hw"),
         audit_marker(kdir / "drivers/char/random.c", "kernel.boot_id", "stealth_lookup_boot_id"),
@@ -1099,4 +1122,7 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         res.append(audit_marker(kdir / "fs/proc_namespace.c", "kernel.proc_namespace", "rom_stealth_hide_mount"))
     if (kdir / "kernel/time/posix-timers.c").is_file():
         res.append(audit_marker(kdir / "kernel/time/posix-timers.c", "kernel.posix_timers", "rom_stealth_get_boottime_off_for_clock"))
+    if (kdir / "net/ipv4/tcp_ipv4.c").is_file():
+        res.append(audit_marker(kdir / "net/ipv4/tcp_ipv4.c", "kernel.proc_net_tcp", "rom_stealth_hide_tcp4"))
+
     return res

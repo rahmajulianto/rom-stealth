@@ -1763,6 +1763,23 @@ static const JNINativeMethod gMethods[] = {"""
             dry_run=dry_run,
         ))
 
+    # 28. NetworkCapabilities.java: hide TRANSPORT_VPN from enrolled profiles
+    nc = fwb / "core/java/android/net/NetworkCapabilities.java"
+    if nc.is_file():
+        res.append(apply_anchor_variants(
+            nc,
+            "framework.NetworkCapabilities.hide_vpn",
+            "StealthProfileHook.shouldHideVpn()",
+            [
+                (
+                    "aosp10..14-hasTransport",
+                    "    public boolean hasTransport(@Transport int transportType) {\n        return isValidTransport(transportType) && ((mTransportTypes & (1 << transportType)) != 0);\n    }",
+                    "    public boolean hasTransport(@Transport int transportType) {\n        if (transportType == TRANSPORT_VPN && android.app.StealthProfileHook.shouldHideVpn()) {\n            return false;\n        }\n        return isValidTransport(transportType) && ((mTransportTypes & (1 << transportType)) != 0);\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
@@ -1860,6 +1877,9 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
     aud = fwb / "media/java/android/media/AudioManager.java"
     if aud.is_file():
         res.append(audit_marker(aud, "framework.AudioManager.getDevices", "filterAudioDevices"))
+    nc = fwb / "core/java/android/net/NetworkCapabilities.java"
+    if nc.is_file():
+        res.append(audit_marker(nc, "framework.NetworkCapabilities.hide_vpn", "StealthProfileHook.shouldHideVpn()"))
 
     ks_java = fwb / "keystore/java/android/security/KeyStore.java"
     if ks_java.is_file():

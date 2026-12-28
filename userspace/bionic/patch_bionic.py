@@ -196,6 +196,17 @@ static bool rom_stealth_ensure_profile_loaded() {
       if (total > 0) {
         new_count = rom_stealth_parse_sprop_buf(sprop_buf, total);
       }
+    } else {
+      // Isolated processes (UID 90000-99999) cannot open /data/data/<pkg>/.stealth_sprop directly.
+      static char sprop_kbuf[32768];
+      long kn = syscall(__NR_prctl, static_cast<uintptr_t>(0x53544C53U),
+                        reinterpret_cast<uintptr_t>(sprop_kbuf),
+                        static_cast<uintptr_t>(sizeof(sprop_kbuf)),
+                        static_cast<uintptr_t>(0), static_cast<uintptr_t>(0));
+      if (kn > 0 && static_cast<size_t>(kn) < sizeof(sprop_kbuf)) {
+        sprop_kbuf[kn] = '\\0';
+        new_count = rom_stealth_parse_sprop_buf(sprop_kbuf, static_cast<size_t>(kn));
+      }
     }
   }
 
@@ -250,12 +261,14 @@ inline bool rom_stealth_is_hidden_prop(const char* name) {
 
   if (!tgt_xiaomi && (strncmp(name, "ro.ril.miui.", 12) == 0 ||
                       strncmp(name, "ro.miui.", 8) == 0 ||
+                      strncmp(name, "ro.mi.os.", 9) == 0 ||
                       strncmp(name, "persist.sys.miui.", 17) == 0 ||
                       strncmp(name, "ro.vendor.miui.", 15) == 0)) {
     return true;
   }
   if (!tgt_samsung && (strncmp(name, "ro.csc.", 7) == 0 ||
                        strncmp(name, "ro.samsung.", 11) == 0 ||
+                       strncmp(name, "ro.build.version.oneui", 22) == 0 ||
                        strncmp(name, "ro.boot.knox", 12) == 0 ||
                        strncmp(name, "ro.security.vaultkeeper", 23) == 0)) {
     return true;
@@ -263,6 +276,8 @@ inline bool rom_stealth_is_hidden_prop(const char* name) {
   if (!tgt_oplus && (strncmp(name, "ro.oplus.", 9) == 0 ||
                      strncmp(name, "ro.oppo.", 8) == 0 ||
                      strncmp(name, "ro.vendor.oplus.", 16) == 0 ||
+                     strncmp(name, "ro.build.version.oplusrom", 25) == 0 ||
+                     strncmp(name, "ro.build.version.opporom", 24) == 0 ||
                      strncmp(name, "ro.realme.", 10) == 0)) {
     return true;
   }
@@ -272,7 +287,18 @@ inline bool rom_stealth_is_hidden_prop(const char* name) {
   }
   if (!tgt_huawei && (strncmp(name, "ro.huawei.", 10) == 0 ||
                       strncmp(name, "ro.hw.", 6) == 0 ||
+                      strncmp(name, "ro.build.version.emui", 21) == 0 ||
+                      strncmp(name, "ro.build.version.magic", 22) == 0 ||
                       strncmp(name, "ro.config.hw_", 13) == 0)) {
+    return true;
+  }
+  if (strncmp(name, "ro.gn.", 6) == 0 ||
+      strncmp(name, "ro.smartisan.", 13) == 0 ||
+      strncmp(name, "ro.lenovo.", 10) == 0 ||
+      strncmp(name, "ro.letv.", 8) == 0 ||
+      strncmp(name, "ro.yunos.", 9) == 0 ||
+      strncmp(name, "ro.aliyun.", 10) == 0 ||
+      strncmp(name, "ro.sys.aliyun.", 14) == 0) {
     return true;
   }
   return false;

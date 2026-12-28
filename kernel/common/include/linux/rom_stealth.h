@@ -9,6 +9,8 @@
 
 long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg);
 long rom_stealth_get_sprop_prctl(unsigned long ubuf, unsigned long ulen);
+long rom_stealth_get_sprop_data_prctl(unsigned long ubuf, unsigned long ulen);
+long rom_stealth_get_conf_data_prctl(unsigned long ubuf, unsigned long ulen);
 long rom_stealth_get_uptime_off_prctl(unsigned long uout, unsigned long uflags);
 u64 rom_stealth_get_boottime_off_for_clock(int which_clock);
 extern int rom_stealth_boottime_hook_present;

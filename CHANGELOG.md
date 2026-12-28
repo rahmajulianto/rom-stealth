@@ -2,6 +2,21 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
+## [v39.1] - 2026-12-28 (7-App RE Audit: Full isolatedProcess Identity, /proc/net/tcp, VPN & OEM/Settings Hardening)
+
+### Added
+- **Propagasi Profil Penuh untuk `isolatedProcess` (`UID 90000..99999`) Tanpa Relaksasi SELinux**:
+  - `ProcessList.java` (`userspace/services/patch_services.py`): mencatat pemetaan `iso:<iso_uid>:<owner_uid>` ke `/proc/stealth_uid_map` saat proses isolated dimulai dan `iso_del:<iso_uid>` saat berakhir.
+  - `kernel/common/mm/rom_stealth_prop.c`, `rom_stealth.h`, `kernel_patcher.py`: menambahkan resolver `rs_resolve_uid_locked()` pada seluruh lookup UID + flag kernel, serta `prctl(0x53544C53U)` (`.stealth_sprop` bytes) dan `prctl(0x53544C54U)` (`.stealth_profile.conf` bytes) via `rs_read_sprop_file()`.
+  - `userspace/bionic/patch_bionic.py`, `native/libstealth_prop.c`, `StealthProfileHook.java`: fallback ke `prctl(0x53544C53U/54U)` ketika `isolated_app` tidak bisa membuka `/data/data/<pkg>/`, sehingga SDK anti-fraud di proses isolated (`DANA :d`, `Gojek SelinuxCarrierService`, `GoPay b.onTransact`, `ShopeePay :wvvvuvww`, `Grab :guardian`) menerima identitas spoofed yang 100% identik dengan proses utama.
+- **Filter `/proc/net/tcp` (`kernel/hooks/kernel_patcher.py` -> `net/ipv4/tcp_ipv4.c`)**: menyembunyikan soket lokal port Frida (`27042`, `27043`) dan ADB (`5555`) di `tcp4_seq_show` bagi aplikasi `HIDE_DEV`.
+- **Penyembunyian Transport VPN (`NetworkCapabilities.java` + `StealthProfileHook.shouldHideVpn()`)**: `hasTransport(TRANSPORT_VPN)` mengembalikan `false` untuk profil terdaftar.
+
+### Fixed
+- **Gap Properti & Settings dari Audit 7 Target App (`DANA`, `Gojek`, `GoPay`, `ShopeePay`, `Grab`, `Tokopedia`, `TikTok`)**:
+  - `StealthProfileHook.java`, `libstealth_prop.c`, `rom_stealth_prop.c`, `patch_bionic.py`: menambahkan `ro.product.marketname`, `ro.mi.os.*`, `ro.build.version.oneui|oplusrom|opporom|emui|magic`, `ro.gn.*`, `ro.smartisan.*`, `ro.lenovo.*`, `ro.letv.*`, `ro.yunos.*`, `ro.aliyun.*`, serta `ro.allow.mock.location=0`, `ro.boot.selinux=enforcing`, `ro.build.selinux=1`, `ro.boot.flash.locked=1`, `ro.boot.verifiedbootstate=green`, `ro.boot.vbmeta.device_state=locked`, `ro.kernel.qemu=0`.
+  - `StealthProfileHook.filterSettingForCallingUid()`: menyaring `install_non_market_apps=0`, `device_provisioned=1`, `enabled_accessibility_services=""`, `accessibility_enabled=0`, dan sanitasi `default_input_method` non-sistem saat `STRICT_APPLIST` aktif.
+
 ## [v39.0] - 2026-12-27 (Wave 2 Java & Privacy Hardening + Per-Brand OEM Virtualization)
 
 ### Added
