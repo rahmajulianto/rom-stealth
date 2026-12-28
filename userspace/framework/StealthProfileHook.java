@@ -187,7 +187,7 @@ public final class StealthProfileHook {
         }
         boolean hasSubmix = false;
         for (android.media.AudioDeviceInfo d : orig) {
-            if (d != null && d.getType() == android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+            if (d != null && d.getType() == 25 /* AudioDeviceInfo.TYPE_REMOTE_SUBMIX */) {
                 hasSubmix = true;
                 break;
             }
@@ -197,7 +197,7 @@ public final class StealthProfileHook {
         }
         java.util.ArrayList<android.media.AudioDeviceInfo> out = new java.util.ArrayList<>(orig.length);
         for (android.media.AudioDeviceInfo d : orig) {
-            if (d != null && d.getType() != android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+            if (d != null && d.getType() != 25 /* AudioDeviceInfo.TYPE_REMOTE_SUBMIX */) {
                 out.add(d);
             }
         }
