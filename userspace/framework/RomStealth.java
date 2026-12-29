@@ -43,6 +43,18 @@ public final class RomStealth {
     /** Auto-enable ADB on boot and auto-approve PC RSA keys while keeping ro.adb.secure=1. */
     public static final String KEY_AUTO_ADB = "rom_stealth_auto_adb";
 
+    /** Global switch (1=on default, 0=off): automatically protect all non-system user apps across Hide Dev/ADB, Hide Mock, Hide App List, and Hide Accessibility. */
+    public static final String KEY_AUTO_PROTECT_USER_APPS = "rom_stealth_auto_protect";
+
+    /** Optional CSV list of third-party packages excluded from KEY_AUTO_PROTECT_USER_APPS. */
+    public static final String KEY_AUTO_PROTECT_EXCLUDED = "rom_stealth_auto_protect_excluded";
+
+    /** Optional daemon switch (1=on, 0=off default): automatically create isolated identity profiles for newly installed user apps. */
+    public static final String KEY_AUTO_PROFILE = "rom_stealth_auto_profile";
+
+    /** Auto-profile template: "stock" (clean IDs, keep model) or "random" (random device profile from DB). */
+    public static final String KEY_AUTO_PROFILE_MODE = "rom_stealth_auto_profile_mode";
+
     public static final String BAKASU_MANAGER_PKG = "com.resukisu.resukisu";
 
     private static final Set<String> DEFAULT_HIDDEN_PACKAGES = Collections.unmodifiableSet(
@@ -64,6 +76,9 @@ public final class RomStealth {
                     // Custom ROM signature packages (hidden only from Hide App List target apps)
                     "org.omnirom.omnistyle",
                     "org.lineageos.settings.doze",
+                    "org.lineageos.snap",
+                    "com.android.stealthprofiles",
+                    "com.nusantara.stealthlocation",
                     "com.android.theme.nadclear.system",
                     "com.android.theme.nadclear.systemui",
                     // Hook frameworks & app hiders
@@ -86,7 +101,15 @@ public final class RomStealth {
                     "com.omarea.vtools",
                     "com.termux",
                     "github.tornaco.android.thanos",
-                    "me.gm.cleaner"
+                    "me.gm.cleaner",
+                    "com.rrr333nnn333.breksu",
+                    "com.resukisu.resukisu.dev",
+                    "com.sukisu.nova",
+                    "com.applisto.appcloner",
+                    "com.vmos.pro",
+                    "io.va.exposed",
+                    "me.weishu.exp",
+                    "com.termux.api"
             ))
     );
 
@@ -221,6 +244,25 @@ public final class RomStealth {
 
     public static boolean isAlwaysHiddenRomPackage(String pkg) {
         return pkg != null && ALWAYS_HIDDEN_ROM_PACKAGES.contains(pkg);
+    }
+
+    public static boolean isAutoProtectExemptPackage(String pkg) {
+        if (TextUtils.isEmpty(pkg)) {
+            return true;
+        }
+        if ("com.android.settings".equals(pkg)
+                || "com.android.systemui".equals(pkg)
+                || "com.android.providers.settings".equals(pkg)
+                || "com.android.stealthprofiles".equals(pkg)
+                || "com.nusantara.stealthlocation".equals(pkg)
+                || "com.google.android.gms".equals(pkg)
+                || "com.google.android.gsf".equals(pkg)
+                || "com.android.vending".equals(pkg)) {
+            return true;
+        }
+        return DEFAULT_HIDDEN_PACKAGES.contains(pkg)
+                || DEFAULT_HIDDEN_MOCK_PACKAGES.contains(pkg)
+                || ALWAYS_HIDDEN_ROM_PACKAGES.contains(pkg);
     }
 
     public static boolean isDefaultHiddenPackage(String pkg) {

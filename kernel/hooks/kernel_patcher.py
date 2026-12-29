@@ -1073,6 +1073,125 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             dry_run=dry_run,
         ))
 
+    # 26. fs/xattr.c: block getxattr/lgetxattr/listxattr on hidden paths & sanitize security.selinux
+    xattr_c = kdir / "fs/xattr.c"
+    if xattr_c.is_file() and "vfs_getxattr(" in xattr_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(_add_include(xattr_c, "kernel.xattr_stealth", "#include <linux/rom_stealth.h>", ["#include <linux/xattr.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            xattr_c,
+            "kernel.xattr_stealth",
+            "rom_stealth_sanitize_selinux_xattr",
+            [
+                (
+                    "linux-4.4..6.1-getxattr",
+                    "\terror = vfs_getxattr(d, kname, kvalue, size);\n\tif (error > 0) {",
+                    "\terror = vfs_getxattr(d, kname, kvalue, size);\n\tif (error > 0 && strcmp(kname, \"security.selinux\") == 0) {\n\t\tif (size == 0) {\n\t\t\tchar rs_tmp[128];\n\t\t\tssize_t rs_n = vfs_getxattr(d, kname, rs_tmp, sizeof(rs_tmp));\n\t\t\tif (rs_n > 0 && rom_stealth_is_suspicious_selinux_label(rs_tmp, (size_t)rs_n))\n\t\t\t\terror = sizeof(\"u:object_r:system_file:s0\");\n\t\t} else if (kvalue) {\n\t\t\terror = rom_stealth_sanitize_selinux_xattr(kvalue, error, size);\n\t\t}\n\t}\n\tif (error > 0) {",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            xattr_c,
+            "kernel.xattr_path",
+            "rom_stealth_is_blocked_name(pathname)",
+            [
+                (
+                    "linux-4.4..6.1-path_getxattr",
+                    "\tstruct path path;\n\tssize_t error;\nretry:\n\terror = user_path_at(AT_FDCWD, pathname, lookup_flags, &path);",
+                    "\tstruct path path;\n\tssize_t error;\n\tif (rom_stealth_is_blocked_name(pathname))\n\t\treturn -ENOENT;\nretry:\n\terror = user_path_at(AT_FDCWD, pathname, lookup_flags, &path);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 27. fs/notify/inotify/inotify_user.c: block inotify_add_watch on hidden/SUSFS paths
+    ino_c = kdir / "fs/notify/inotify/inotify_user.c"
+    if ino_c.is_file() and "inotify_find_inode(" in ino_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(_add_include(ino_c, "kernel.inotify_stealth", "#include <linux/rom_stealth.h>", ["#include <linux/inotify.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            ino_c,
+            "kernel.inotify_stealth",
+            "rom_stealth_is_blocked_name(pathname)",
+            [
+                (
+                    "linux-4.4..6.1-inotify_add_watch",
+                    "\tret = inotify_find_inode(pathname, &path, flags);",
+                    "\tif (rom_stealth_is_blocked_name(pathname)) {\n\t\tret = -ENOENT;\n\t\tgoto fput_and_out;\n\t}\n\tret = inotify_find_inode(pathname, &path, flags);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 28. net/unix/af_unix.c: hide adbd/magisk/ksu/frida/stealth UNIX sockets in /proc/net/unix
+    unix_c = kdir / "net/unix/af_unix.c"
+    if unix_c.is_file() and "unix_seq_show(" in unix_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(_add_include(unix_c, "kernel.proc_net_unix", "#include <linux/rom_stealth.h>", ["#include <linux/seq_file.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            unix_c,
+            "kernel.proc_net_unix",
+            "rom_stealth_is_hidden_unix_name",
+            [
+                (
+                    "linux-4.4..6.1-unix_seq_show",
+                    "\t\tstruct unix_sock *u = unix_sk(s);\n\t\tunix_state_lock(s);\n\n\t\tseq_printf(seq,",
+                    "\t\tstruct unix_sock *u = unix_sk(s);\n\t\tunix_state_lock(s);\n\t\tif (u->addr) {\n\t\t\tint rs_len = u->addr->len - sizeof(short);\n\t\t\tint rs_off = UNIX_ABSTRACT(s) ? 1 : 0;\n\t\t\tif (!UNIX_ABSTRACT(s) && rs_len > 0) rs_len--;\n\t\t\tif (rs_len > rs_off && rom_stealth_is_hidden_unix_name(u->addr->name->sun_path + rs_off, rs_len - rs_off)) {\n\t\t\t\tunix_state_unlock(s);\n\t\t\t\treturn 0;\n\t\t\t}\n\t\t}\n\t\tseq_printf(seq,",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 29. net/ipv6/tcp_ipv6.c: hide ADB/Frida ports in /proc/net/tcp6
+    tcp6_c = kdir / "net/ipv6/tcp_ipv6.c"
+    if tcp6_c.is_file() and "tcp6_seq_show(" in tcp6_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(_add_include(tcp6_c, "kernel.proc_net_tcp6", "#include <linux/rom_stealth.h>", ["#include <linux/seq_file.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            tcp6_c,
+            "kernel.proc_net_tcp6",
+            "rom_stealth_is_hidden_tcp_port",
+            [
+                (
+                    "linux-4.4..6.1-tcp6_seq_show",
+                    "\tst = seq->private;\n\n\tif (sk->sk_state == TCP_TIME_WAIT)\n\t\tget_timewait6_sock(seq, v, st->num);",
+                    "\tst = seq->private;\n\tif (sk->sk_state != TCP_TIME_WAIT && sk->sk_state != TCP_NEW_SYN_RECV && rom_stealth_is_hidden_tcp_port(ntohs(inet_sk(sk)->inet_sport), ntohs(inet_sk(sk)->inet_dport)))\n\t\treturn 0;\n\tif (sk->sk_state == TCP_TIME_WAIT)\n\t\tget_timewait6_sock(seq, v, st->num);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 30. kernel/sys.c: align sysinfo(2) uptime & totalram/freeram with spoofed /proc/uptime & /proc/meminfo
+    sys_c = kdir / "kernel/sys.c"
+    if sys_c.is_file() and "si_meminfo(info);" in sys_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            sys_c,
+            "kernel.sysinfo_stealth",
+            "rom_stealth_adjust_sysinfo",
+            [
+                (
+                    "linux-4.4..6.1-do_sysinfo",
+                    "\tsi_meminfo(info);\n\tsi_swapinfo(info);",
+                    "\tsi_meminfo(info);\n\tsi_swapinfo(info);\n\trom_stealth_adjust_sysinfo(info);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
+    # 31. fs/proc/base.c: sanitize /proc/%d/attr/prev and current against root/stealth domains
+    base_c = kdir / "fs/proc/base.c"
+    if base_c.is_file() and "proc_pid_attr_read(" in base_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            base_c,
+            "kernel.proc_attr_stealth",
+            "rom_stealth_sanitize_proc_attr",
+            [
+                (
+                    "linux-4.4..6.1-proc_pid_attr_read",
+                    "\tput_task_struct(task);\n\tif (length > 0)\n\t\tlength = simple_read_from_buffer(buf, count, ppos, p, length);",
+                    "\tput_task_struct(task);\n\tif (length > 0)\n\t\tlength = rom_stealth_sanitize_proc_attr(file->f_path.dentry->d_name.name, p, length);\n\tif (length > 0)\n\t\tlength = simple_read_from_buffer(buf, count, ppos, p, length);",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 

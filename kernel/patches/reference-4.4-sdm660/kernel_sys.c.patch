@@ -1,48 +1,73 @@
 diff --git a/kernel/sys.c b/kernel/sys.c
-index 5a40f5c0..778613f4 100644
+index c4f6cc34..155c56d1 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
-@@ -46,6 +46,7 @@
- 
- #include <linux/compat.h>
- #include <linux/syscalls.h>
-+#include <linux/rom_stealth.h>
- #include <linux/kprobes.h>
- #include <linux/user_namespace.h>
- #include <linux/binfmts.h>
-@@ -257,6 +258,11 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
+@@ -226,13 +226,15 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ 		if (!who)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
+-#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+-				goto out_unlock;
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			user = find_user(uid);
+ 			if (!user)
+ 				goto out_unlock;	/* No processes for this user */
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val)) {
++				free_uid(user);
++				goto out_unlock;
++			}
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 		}
+ 		do_each_thread(g, p) {
+ 			if (uid_eq(task_uid(p), uid) && task_pid_vnr(p))
+@@ -266,12 +268,6 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
  
  	if (which > PRIO_USER || which < PRIO_PROCESS)
  		return -EINVAL;
-+	if (which == PRIO_USER && who >= 10000 &&
-+	    rom_stealth_is_hide_applist_current() &&
-+	    ((u32)who % 100000U) != (from_kuid(&init_user_ns, current_uid()) % 100000U) &&
-+	    rom_stealth_is_hidden_pkg_appid((u32)who % 100000U))
-+		return -ESRCH;
+-	if (which == PRIO_USER && who >= 10000 &&
+-	    ((u32)who % 100000U) != (from_kuid(&init_user_ns, current_uid()) % 100000U) &&
+-	    (rom_stealth_is_strict_applist_current() ||
+-	     (rom_stealth_is_hide_applist_current() &&
+-	      rom_stealth_is_hidden_pkg_appid((u32)who % 100000U))))
+-		return -ESRCH;
  
  	rcu_read_lock();
  	read_lock(&tasklist_lock);
-@@ -1149,6 +1155,10 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
- 	down_read(&uts_sem);
- 	memcpy(&tmp, utsname(), sizeof(tmp));
- 	up_read(&uts_sem);
-+	if (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_uname */
-+		strlcpy(tmp.release, "4.4.192-perf-g8a1b2c3", sizeof(tmp.release));
-+		strlcpy(tmp.version, "#1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021", sizeof(tmp.version));
-+	}
- 	if (copy_to_user(name, &tmp, sizeof(tmp)))
- 		return -EFAULT;
+@@ -304,13 +300,23 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
+ 		if (!who)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
+-#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+-				goto out_unlock;
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			user = find_user(uid);
+ 			if (!user)
+ 				goto out_unlock;	/* No processes for this user */
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val)) {
++				free_uid(user);
++				goto out_unlock;
++			}
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			if (who >= 10000 &&
++			    ((u32)who % 100000U) != (from_kuid(&init_user_ns, cred->uid) % 100000U) &&
++			    (rom_stealth_is_strict_applist_current() ||
++			     (rom_stealth_is_hide_applist_current() &&
++			      rom_stealth_is_hidden_pkg_appid((u32)who % 100000U)))) {
++				free_uid(user);
++				goto out_unlock;
++			}
+ 		}
+ 		do_each_thread(g, p) {
+ 			if (uid_eq(task_uid(p), uid) && task_pid_vnr(p)) {
+@@ -2559,6 +2565,7 @@ static int do_sysinfo(struct sysinfo *info)
  
-@@ -2235,6 +2245,12 @@ int __weak arch_prctl_spec_ctrl_set(struct task_struct *t, unsigned long which,
- SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
- 		unsigned long, arg4, unsigned long, arg5)
- {
-+	if (option == 0x53544C50U) {
-+		u32 ruid = from_kuid(&init_user_ns, current_uid());
-+		if (ruid == 0 || ruid == 1000)
-+			return rom_stealth_dev_prctl(arg2, arg3);
-+		return -EINVAL;
-+	}
- 	struct task_struct *me = current;
- 	struct task_struct *tsk;
- 	unsigned char comm[sizeof(me->comm)];
+ 	si_meminfo(info);
+ 	si_swapinfo(info);
++	rom_stealth_adjust_sysinfo(info);
+ 
+ 	/*
+ 	 * If the sum of all the available memory (i.e. ram + swap)

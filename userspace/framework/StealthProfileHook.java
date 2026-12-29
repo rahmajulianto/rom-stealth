@@ -816,6 +816,16 @@ public final class StealthProfileHook {
         if ("android_id".equals(name) && sSsaid != null && !sSsaid.isEmpty()) {
             return sSsaid;
         }
+        if ("boot_count".equals(name) || "Phenotype_boot_count".equals(name)) {
+            String seed = !TextUtils.isEmpty(sProfileSeed) ? sProfileSeed : (sSsaid != null ? sSsaid : "0");
+            int h = 0x811c9dc5;
+            for (int i = 0; i < seed.length(); i++) {
+                h ^= (seed.charAt(i) & 0xff);
+                h *= 0x01000193;
+            }
+            int bc = 2 + ((h & 0x7fffffff) % 18);
+            return Integer.toString(bc);
+        }
         if (!TextUtils.isEmpty(sBtName) &&
                 ("device_name".equals(name) || "bluetooth_name".equals(name))) {
             return sBtName;

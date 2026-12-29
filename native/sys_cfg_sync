@@ -7,6 +7,19 @@ mkdir -p /data/misc/stealth_profiles/.tmp 2>/dev/null
 chmod 700 /data/misc/stealth_profiles /data/misc/stealth_profiles/.tmp 2>/dev/null
 export TMPDIR="/data/misc/stealth_profiles/.tmp"
 
+refresh_priority_uid_filter() {
+    [ -x "$SUSFS" ] || return 0
+    EXTRA_HID="$(settings get secure rom_stealth_hidden_packages 2>/dev/null | tr -d "\r\n")"
+    [ "$EXTRA_HID" = "null" ] && EXTRA_HID=""
+    PRIO_CAND="com.android.stealthprofiles,com.nusantara.stealthlocation,com.resukisu.resukisu,com.resukisu.resukisu.dev,org.bakasu.bakasu,com.rrr333nnn333.breksu,me.weishu.kernelsu,com.rifsxd.ksunext,com.sukisu.ultra,com.sukisu.nova,com.topjohnwu.magisk,io.github.vvb2060.magisk,me.bmax.apatch,org.lsposed.manager,io.github.lsposed.manager,org.lsposed.lspatch,de.robv.android.xposed.installer,com.tsng.hidemyapplist,org.frknkrc44.hma_oss,bin.mt.plus,com.termux,com.termux.api,moe.shizuku.privileged.api${EXTRA_HID:+,$EXTRA_HID}"
+    PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' -v cand=",$PRIO_CAND," '$4 >= 10000 && index(cand, "," $2 ",") > 0 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
+    if [ -n "$PKGS" ]; then
+        "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
+    else
+        "$SUSFS" set_priority_uid_filter "com.android.stealthprofiles,com.nusantara.stealthlocation" >/dev/null 2>&1
+    fi
+}
+
 apply_brene_susfs() {
     [ -x "$SUSFS" ] || return 0
     EN="$(settings get global rom_stealth_brene_enabled 2>/dev/null | tr -d "\r\n")"
@@ -15,7 +28,15 @@ apply_brene_susfs() {
     "$SUSFS" enable_log 0 >/dev/null 2>&1
     "$SUSFS" enable_avc_log_spoofing 1 >/dev/null 2>&1
     "$SUSFS" hide_sus_mnts_for_non_su_procs 1 >/dev/null 2>&1
-    "$SUSFS" set_sus_path_uid_filter "com.android.stealthprofiles,com.nusantara.stealthlocation,com.android.systemui" >/dev/null 2>&1
+
+    # Whitelist ONLY uid >= 10000 system/stealth apps (UID 1000 like Settings is already exempt in kernel; passing UID < 10000 causes -EINVAL!)
+    ALLOW_CAND="com.android.stealthprofiles,com.nusantara.stealthlocation,com.android.systemui,com.android.launcher3"
+    ALLOW_PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' -v cand=",$ALLOW_CAND," '$4 >= 10000 && index(cand, "," $2 ",") > 0 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
+    if [ -n "$ALLOW_PKGS" ]; then
+        "$SUSFS" set_sus_path_uid_filter "$ALLOW_PKGS" >/dev/null 2>&1
+    else
+        "$SUSFS" set_sus_path_uid_filter "com.android.stealthprofiles,com.nusantara.stealthlocation,com.android.launcher3" >/dev/null 2>&1
+    fi
 
     # Core root, ADB socket/functionfs, recovery & addon.d paths (BRENE hardening)
     for p in \
@@ -65,9 +86,8 @@ apply_brene_susfs() {
         [ -e "/dev/pts/$n" ] && "$SUSFS" add_sus_path_loop "/dev/pts/$n" >/dev/null 2>&1
     done
 
-    # Hide all app UIDs >= 10000 from getpriority/setpriority/ioprio (SUSFS v2.4.0 + BRENE)
-    PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' '$4 >= 10000 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
-    [ -n "$PKGS" ] && "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
+    # Hide ONLY stealth/root/modding manager UIDs from getpriority/setpriority (fixes Honeypot B6 & B14)
+    refresh_priority_uid_filter
 
     # Clean up ..5.u.S & KSU manager dirs in /sdcard/Android/{data,media,obb} (BRENE)
     rm -rf /storage/emulated/0/..5.u.S \
@@ -80,16 +100,30 @@ apply_brene_susfs() {
                "/storage/emulated/0/Android/obb/$mgr" 2>/dev/null
     done
 
+    # One-time refresh of Launcher3 icon cache DB (preserves launcher.db layout) so StealthLocation icon reloads cleanly
+    if [ ! -f /data/misc/stealth_profiles/.tmp/icon_cache_v394_fix3 ]; then
+        rm -f /data/data/com.android.launcher3/databases/app_icons.db* 2>/dev/null
+        am force-stop com.android.launcher3 >/dev/null 2>&1
+        touch /data/misc/stealth_profiles/.tmp/icon_cache_v394_fix3 2>/dev/null
+    fi
+
     # Record verification status privately inside root-only tmp
     {
         echo "ver=$("$SUSFS" show version 2>&1)"
         echo "variant=$("$SUSFS" show variant 2>&1)"
         echo "features=$("$SUSFS" show enabled_features 2>&1 | wc -l)"
+        echo "allow_pkgs=$ALLOW_PKGS"
     } > /data/misc/stealth_profiles/.tmp/fs_guard.status 2>/dev/null
 }
 
 "$CTL" sync-all >/dev/null 2>&1
 apply_brene_susfs
+AUTO_PROF_BOOT="$(settings get secure rom_stealth_auto_profile 2>/dev/null | tr -d "\r\n")"
+if [ "$AUTO_PROF_BOOT" = "1" ]; then
+    AUTO_MODE_BOOT="$(settings get secure rom_stealth_auto_profile_mode 2>/dev/null | tr -d "\r\n")"
+    [ "$AUTO_MODE_BOOT" = "random" ] || AUTO_MODE_BOOT="stock"
+    "$CTL" auto-enroll-all "$AUTO_MODE_BOOT" >/dev/null 2>&1
+fi
 
 process_queue() {
     QDIR="$1"
@@ -149,9 +183,14 @@ while true; do
             CUR_PKG_CNT="$(pm list packages -3 2>/dev/null | wc -l)"
             if [ -n "$CUR_PKG_CNT" ] && [ "$CUR_PKG_CNT" != "$LAST_PKG_CNT" ]; then
                 LAST_PKG_CNT="$CUR_PKG_CNT"
-                if [ -x "$SUSFS" ] && [ "$(settings get global rom_stealth_brene_enabled 2>/dev/null | tr -d "\r\n")" != "0" ]; then
-                    PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' '$4 >= 10000 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
-                    [ -n "$PKGS" ] && "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
+                if [ "$(settings get global rom_stealth_brene_enabled 2>/dev/null | tr -d "\r\n")" != "0" ]; then
+                    refresh_priority_uid_filter
+                fi
+                AUTO_PROF_NOW="$(settings get secure rom_stealth_auto_profile 2>/dev/null | tr -d "\r\n")"
+                if [ "$AUTO_PROF_NOW" = "1" ]; then
+                    AUTO_MODE_NOW="$(settings get secure rom_stealth_auto_profile_mode 2>/dev/null | tr -d "\r\n")"
+                    [ "$AUTO_MODE_NOW" = "random" ] || AUTO_MODE_NOW="stock"
+                    "$CTL" auto-enroll-all "$AUTO_MODE_NOW" >/dev/null 2>&1
                 fi
             fi
         fi

@@ -48,4 +48,12 @@ void rom_stealth_sanitize_uts_version(const char *orig, char *out, size_t len);
 void rom_stealth_format_proc_version(const char *sysname, const char *release,
 				     const char *version, char *out, size_t len);
 
+struct sysinfo;
+void rom_stealth_adjust_sysinfo(struct sysinfo *info);
+bool rom_stealth_is_hidden_unix_name(const char *name, int len);
+bool rom_stealth_is_hidden_tcp_port(u16 srcp, u16 destp);
+bool rom_stealth_is_suspicious_selinux_label(const char *buf, size_t len);
+ssize_t rom_stealth_sanitize_selinux_xattr(char *kvalue, ssize_t len, size_t buf_size);
+ssize_t rom_stealth_sanitize_proc_attr(const char *attr_name, char *buf, ssize_t len);
+
 #endif

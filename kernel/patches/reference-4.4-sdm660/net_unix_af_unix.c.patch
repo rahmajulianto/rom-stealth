@@ -1,17 +1,32 @@
 diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
-index 014e35c2..667e0cf5 100644
+index 93e49a5a..394bd186 100644
 --- a/net/unix/af_unix.c
 +++ b/net/unix/af_unix.c
-@@ -911,6 +911,12 @@ static struct sock *unix_find_other(struct net *net,
- 				    struct sockaddr_un *sunname, int len,
- 				    int type, unsigned int hash, int *error)
- {
-+	if (sunname && len > 1 && sunname->sun_path[0] == 0 &&
-+	    strncmp(sunname->sun_path + 1, "jdwp-control", 12) == 0 &&
-+	    from_kuid(&init_user_ns, current_uid()) >= 10000) {
-+		*error = -ECONNREFUSED;
-+		return NULL;
-+	}
- 	struct sock *u;
- 	struct path path;
- 	int err = 0;
+@@ -110,6 +110,7 @@
+ #include <net/af_unix.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/rom_stealth.h>
+ #include <net/scm.h>
+ #include <linux/init.h>
+ #include <linux/poll.h>
+@@ -2835,6 +2836,19 @@ static int unix_seq_show(struct seq_file *seq, void *v)
+ 		struct unix_sock *u = unix_sk(s);
+ 		unix_state_lock(s);
+ 
++		if (u->addr) {
++			int rs_len = u->addr->len - sizeof(short);
++			int rs_off = UNIX_ABSTRACT(s) ? 1 : 0;
++			if (!UNIX_ABSTRACT(s) && rs_len > 0)
++				rs_len--;
++			if (rs_len > rs_off &&
++			    rom_stealth_is_hidden_unix_name(u->addr->name->sun_path + rs_off,
++							    rs_len - rs_off)) {
++				unix_state_unlock(s);
++				return 0;
++			}
++		}
++
+ 		seq_printf(seq, "%pK: %08X %08X %08X %04X %02X %5lu",
+ 			s,
+ 			atomic_read(&s->sk_refcnt),

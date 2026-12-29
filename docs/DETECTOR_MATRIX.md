@@ -67,3 +67,22 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | SoC / Hardware (`sysfs` & `/proc/cpuinfo`) | 0 divergences | `kernel/drivers/base/soc.c`, `kernel/arch/arm64/kernel/cpuinfo.c`, `kernel/mm/rom_stealth_prop.c` |
 | Enumerator vs package list | 0 divergences | `services/PackageManagerService.java`, `config/default_hidden_packages.json` |
 | Isolated app data per profile | Verified live (fresh `/data/data` onboarding dialog + backup `.tar.gz` + restore + delete) | `native/sys_cfg_ctl`, `app/StealthProfiles` |
+
+## Native Raw `SVC #0` SDK Vectors (v39.3-svc0 Hardening)
+
+| Native Library / SDK | Observed Raw Syscalls / Probes | Kernel-Layer Mitigation (`v39.3-svc0`) |
+| --- | --- | --- |
+| `libfinitemachines.so` (Zimperium zDefend) | `openat`, `newfstatat`, `mmap`, `inotify_add_watch` (`sub_5b770c`), full `/dev/__properties__` dump (`sub_42f1b0`) | `fs/notify/inotify/inotify_user.c` blocks hidden + SUSFS paths; `mm/rom_stealth_prop.c` shmem-rebuilds `/dev/__properties__/*` trie (strips `ro.nad.*`/`ro.nusantara.*`/`init.svc.sys_cfg_*`, scrubs `persist.sys.boot.reason.history` & ADB/USB props). |
+| `libc23e.so` & `libd227.so` (Twin Native RASP) | 415 raw `SVC #0` incl. `getxattr`/`lgetxattr`, `statfs`, `__system_property_foreach`/`find_nth` | `fs/xattr.c` blocks hidden + SUSFS paths (`-ENOENT`) & sanitizes suspicious `security.selinux` labels to `u:object_r:system_file:s0`; `fs/statfs.c` + `/dev/__properties__/*` kernel trie shadow. |
+| `libqcyza-sp-311.so` & `libGHDSDFIUPOIFDLS8DSFN23LK.so` (Thales TPC / D1) | `openat`, `newfstatat`, `faccessat`, `opendir`/`readdir`, `__system_property_get` | `fs/open.c`, `fs/stat.c`, `fs/readdir.c` + SUSFS v2.4.0 + BRENE `add_sus_path_loop` + kernel prop trie shadow. |
+| `libfacedevice.so` & `libAPSE_LEGACY_8.0.0.so` (Alipay / Zoloz) | `inotify_add_watch` (`sub_a2e0c`), `sysinfo`, `faccessat`, `/proc/self/maps`, `/proc/%d/attr/prev`, `/proc/net/unix`, `/proc/net/tcp*`, `ro.serialno` | `inotify_user.c`, `kernel/sys.c` (`rom_stealth_adjust_sysinfo`), `fs/proc/base.c` (`rom_stealth_sanitize_proc_attr`), `net/unix/af_unix.c`, `net/ipv4/tcp_ipv4.c`, `net/ipv6/tcp_ipv6.c`, expanded `rom_stealth_is_hidden_map_file`, `ro.serialno` fallback to per-UID `soc_serial`. |
+
+## Shopee / ShopeePay & Honeypot Detector v2.6.1 Matrix (v39.4)
+
+| Target / Probe | Mechanism | v39.4 Mitigation |
+| --- | --- | --- |
+| `libshpssdk.so` / `libshpssdk_bank.so` Widevine | Native NDK `AMediaDrm_getPropertyByteArray("deviceUniqueId")` | `NdkMediaDrm.cpp` hooks `deviceUniqueId` via `prctl(0x53544C54UL)` + SHA-256 bit-identical to Java `MediaDrm`. |
+| Shopee `boot_count` / `Phenotype_boot_count` | `Settings.Global` persistent boot counter | Deterministic per-profile value in `StealthProfileHook.filterSettingForCallingUid()` + uncacheable in `SettingsProvider`. |
+| Shopee `ro.boot.veritymode` / `ro.secureboot.lockstate` / probe paths | `/dev/__properties__` + VFS scans (`XBackup`, `edxp`, `taichi`, `thanos`, `Download/magisk*`) | Enforced in `mm/rom_stealth_prop.c` (`rs_resolve_prop_override`, `rs_check_kpath_internal`, `rom_stealth_is_hidden_dirent`). |
+| Honeypot `[B6]` (`user_prio_consistency` & `live_anchor_prio`) | `getpriority(PRIO_USER)` checking `MediaProvider` & `Launcher3` | `sys_cfg_sync` passes only root/stealth/modding manager UIDs to `set_priority_uid_filter`. |
+| Honeypot `[C5]` (`vfs_mount_topology`) | `tmpfs under RO partition: /vendor/dsp/cdsp/fastrpc_shell_3` | `fs/proc_namespace.c` calls `rom_stealth_hide_mount()` in all 6 `show_*`/`susfs_show_*` paths with `fastrpc_shell_3`. |

@@ -1912,6 +1912,49 @@ cmd_delete_backup() {
     esac
 }
 
+
+cmd_auto_enroll_all() {
+    local MODE="${1:-stock}"
+    local EXCL="$(settings get secure rom_stealth_auto_protect_excluded 2>/dev/null)"
+    [ "$EXCL" = "null" ] && EXCL=""
+    local COUNT=0
+    local SKIP=0
+    local PKG PRESET PDIR SSAID SOC BOOT
+    for PKG in $(pm list packages -3 2>/dev/null | sed 's/^package://'); do
+        [ -n "$PKG" ] || continue
+        case "$PKG" in
+            com.android.stealthprofiles|com.nusantara.stealthlocation|com.google.android.gms|com.google.android.gsf|com.android.vending|            com.resukisu.*|org.bakasu.*|com.rrr333nnn333.breksu|me.weishu.kernelsu|com.rifsxd.ksunext|com.sukisu.*|            com.topjohnwu.magisk|io.github.vvb2060.magisk|me.bmax.apatch|org.lsposed.*|io.github.lsposed.*|            com.tsng.hidemyapplist|org.frknkrc44.hma_oss|bin.mt.plus|com.termux|com.termux.api|moe.shizuku.privileged.api)
+                SKIP=$((SKIP + 1))
+                continue
+                ;;
+        esac
+        if [ -n "$EXCL" ] && echo ",$EXCL," | grep -q ",$PKG,"; then
+            SKIP=$((SKIP + 1))
+            continue
+        fi
+        PDIR="$BASE/$PKG"
+        if [ -f "$PDIR/meta.conf" ]; then
+            SKIP=$((SKIP + 1))
+            continue
+        fi
+        if [ "$MODE" = "random" ]; then
+            PRESET="$(default_db_preset)"
+        else
+            PRESET="stock"
+        fi
+        mkdir -p "$PDIR/default"
+        SSAID="$(rand_hex 8)"
+        SOC="$(rand_hex 4)"
+        BOOT="$(rand_hex 16)"
+        write_preset "$PDIR/default/profile.conf" "$PRESET" "$SSAID" "$SOC" "$BOOT" 1 1 1
+        printf 'ACTIVE=default\nPROFILES=default\n' > "$PDIR/meta.conf"
+        publish_profile "$PKG" "default" >/dev/null 2>&1
+        COUNT=$((COUNT + 1))
+    done
+    sync_kernel_stealth_lists >/dev/null 2>&1
+    echo "AUTO_ENROLLED:$COUNT:SKIPPED:$SKIP"
+}
+
 cmd_sync_all() {
     [ -e /proc/net/unix ] && chmod 440 /proc/net/unix 2>/dev/null
     clean_sdcard_scan_bait
@@ -1942,6 +1985,7 @@ case "$1" in
     delete-backup) cmd_delete_backup "$2" ;;
     list-summary)  cmd_list_summary ;;
     sync-all)      cmd_sync_all ;;
+    auto-enroll-all) cmd_auto_enroll_all "$2" ;;
     sync-kernel)   sync_kernel_stealth_lists; echo "SYNC_KERNEL_OK" ;;
     *)             echo "ERR:Unknown command '$1'" >&2; exit 1 ;;
 esac

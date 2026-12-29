@@ -1,0 +1,43 @@
+diff --git a/fs/notify/inotify/inotify_user.c b/fs/notify/inotify/inotify_user.c
+index 4c5b43d1..8f301b33 100644
+--- a/fs/notify/inotify/inotify_user.c
++++ b/fs/notify/inotify/inotify_user.c
+@@ -28,6 +28,10 @@
+ #include <linux/idr.h>
+ #include <linux/init.h> /* fs_initcall */
+ #include <linux/inotify.h>
++#include <linux/rom_stealth.h>
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
++#endif
+ #include <linux/kernel.h> /* roundup() */
+ #include <linux/namei.h> /* LOOKUP_FOLLOW */
+ #include <linux/sched.h> /* struct user */
+@@ -739,6 +743,10 @@ SYSCALL_DEFINE3(inotify_add_watch, int, fd, const char __user *, pathname,
+ 	if (mask & IN_ONLYDIR)
+ 		flags |= LOOKUP_DIRECTORY;
+ 
++	if (rom_stealth_is_blocked_name(pathname)) {
++		ret = -ENOENT;
++		goto fput_and_out;
++	}
+ 	ret = inotify_find_inode(pathname, &path, flags);
+ 	if (ret)
+ 		goto fput_and_out;
+@@ -754,6 +762,16 @@ SYSCALL_DEFINE3(inotify_add_watch, int, fd, const char __user *, pathname,
+ 
+ 	/* inode held in place by reference to path; group by fget on fd */
+ 	inode = canonical_path->dentry->d_inode;
++	if (inode &&
++	    (rom_stealth_is_hidden_app_inode(inode)
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	     || susfs_is_inode_sus_path(inode)
++#endif
++	    )) {
++		path_put(canonical_path);
++		ret = -ENOENT;
++		goto fput_and_out;
++	}
+ 	group = f.file->private_data;
+ 
+ 	/* create/update an inode mark */

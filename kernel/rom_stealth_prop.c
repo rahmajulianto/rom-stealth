@@ -19,6 +19,7 @@
 #include <linux/statfs.h>
 #include <linux/math64.h>
 #include <linux/time.h>
+#include <uapi/linux/sysinfo.h>
 #include <linux/rom_stealth.h>
 
 dev_t g_rs_props_dev = 0;
@@ -326,7 +327,11 @@ bool rom_stealth_is_hidden_dirent(struct file *dir_file, const char *name, int n
 	if (namlen == 16 && memcmp(name, "stealth_profiles", 16) == 0)
 		return true;
 	if ((namlen == 14 && memcmp(name, "StealthBackups", 14) == 0) ||
-	    (namlen == 8 && memcmp(name, "KuySpoof", 8) == 0))
+	    (namlen == 8 && memcmp(name, "KuySpoof", 8) == 0) ||
+	    (namlen == 3 && memcmp(name, "Fox", 3) == 0) ||
+	    (namlen == 4 && memcmp(name, "TWRP", 4) == 0) ||
+	    (namlen == 9 && memcmp(name, "OrangeFox", 9) == 0) ||
+	    (namlen == 7 && memcmp(name, "XBackup", 7) == 0))
 		return true;
 	if ((namlen == 21 && memcmp(name, ".stealth_profile.conf", 21) == 0) ||
 	    (namlen == 14 && memcmp(name, ".stealth_sprop", 14) == 0) ||
@@ -355,7 +360,16 @@ bool rom_stealth_is_hidden_map_file(struct file *file)
 		    strnstr(d->d_name.name, "lsposed", d->d_name.len) ||
 		    strnstr(d->d_name.name, "magisk", d->d_name.len) ||
 		    strnstr(d->d_name.name, "stealth_prop", d->d_name.len) ||
-		    strnstr(d->d_name.name, "android_prop_compat", d->d_name.len)) {
+		    strnstr(d->d_name.name, "android_prop_compat", d->d_name.len) ||
+		    strnstr(d->d_name.name, "bakasu", d->d_name.len) ||
+		    strnstr(d->d_name.name, "kernelsu", d->d_name.len) ||
+		    strnstr(d->d_name.name, "susfs", d->d_name.len) ||
+		    strnstr(d->d_name.name, "zygisk", d->d_name.len) ||
+		    strnstr(d->d_name.name, "shamiko", d->d_name.len) ||
+		    strnstr(d->d_name.name, "xposed", d->d_name.len) ||
+		    strnstr(d->d_name.name, "riru", d->d_name.len) ||
+		    strnstr(d->d_name.name, "sys_cfg", d->d_name.len) ||
+		    strnstr(d->d_name.name, "sys_fs_ctl", d->d_name.len)) {
 			rcu_read_unlock();
 			return true;
 		}
@@ -387,7 +401,17 @@ static bool rs_k_is_hidden_prop(const char *name, const char *target_brand)
 	    strncmp(name, "ro.du.", 6) == 0 ||
 	    strncmp(name, "persist.sys.du.", 15) == 0 ||
 	    strcmp(name, "ro.modversion") == 0 ||
-	    strcmp(name, "init.svc.sys_cfg_sync") == 0)
+	    strncmp(name, "ro.nusantara.", 13) == 0 ||
+	    strncmp(name, "persist.nad.", 12) == 0 ||
+	    strncmp(name, "persist.sys.rom_stealth.", 24) == 0 ||
+	    strncmp(name, "persist.sys.always_strong.", 26) == 0 ||
+	    strncmp(name, "ro.twrp.", 8) == 0 ||
+	    strncmp(name, "ro.orangefox.", 13) == 0 ||
+	    strncmp(name, "persist.magisk.", 15) == 0 ||
+	    strcmp(name, "init.svc.sys_cfg_sync") == 0 ||
+	    strcmp(name, "init.svc.sys_cfg_ctl") == 0 ||
+	    strcmp(name, "init.svc.sys_fs_ctl") == 0 ||
+	    strcmp(name, "init.svc.magiskd") == 0)
 		return true;
 
 	if (!target_brand || !target_brand[0])
@@ -423,7 +447,8 @@ static bool rs_k_is_hidden_prop(const char *name, const char *target_brand)
 				   strncmp(name, "ro.vendor.oplus.", 16) == 0 ||
 				   strncmp(name, "ro.build.version.oplusrom", 25) == 0 ||
 				   strncmp(name, "ro.build.version.opporom", 24) == 0 ||
-				   strncmp(name, "ro.realme.", 10) == 0))
+				   strncmp(name, "ro.realme.", 10) == 0 ||
+				   strncmp(name, "ro.boot.realme", 14) == 0))
 			return true;
 		if (!tgt_vivo && (strncmp(name, "ro.vivo.", 8) == 0 ||
 				  strncmp(name, "persist.vivo.", 13) == 0))
@@ -740,8 +765,56 @@ static bool rs_resolve_prop_override(const char *pname, const char *cur_val,
 		}
 		return false;
 	}
+	if (strcmp(pname, "ro.boot.veritymode") == 0) {
+		if (strcmp(cur_val, "enforcing") != 0) {
+			rs_strcopy(ov_out, "enforcing", ov_max);
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(pname, "ro.secureboot.lockstate") == 0 ||
+	    strcmp(pname, "ro.boot.vbmeta.device_state") == 0) {
+		if (strcmp(cur_val, "locked") != 0) {
+			rs_strcopy(ov_out, "locked", ov_max);
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(pname, "ro.boot.verifiedbootstate") == 0) {
+		if (strcmp(cur_val, "green") != 0) {
+			rs_strcopy(ov_out, "green", ov_max);
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(pname, "ro.boot.flash.locked") == 0) {
+		if (strcmp(cur_val, "1") != 0) {
+			rs_strcopy(ov_out, "1", ov_max);
+			return true;
+		}
+		return false;
+	}
+	if (strcmp(pname, "persist.sys.boot.reason.history") == 0 ||
+	    strcmp(pname, "sys.boot.reason") == 0 ||
+	    strcmp(pname, "sys.boot.reason.last") == 0 ||
+	    strcmp(pname, "persist.sys.boot.reason") == 0) {
+		if (strstr(cur_val, "adb") != NULL ||
+		    strstr(cur_val, "recovery") != NULL ||
+		    strstr(cur_val, "bootloader") != NULL ||
+		    strchr(cur_val, '\n') != NULL) {
+			rs_strcopy(ov_out, "reboot,userrequested", ov_max);
+			return true;
+		}
+		return false;
+	}
 	if (sprop && rs_sprop_lookup(sprop, sprop_len, pname, ov_out, ov_max)) {
 		if (strcmp(cur_val, ov_out) != 0)
+			return true;
+	}
+	if (strcmp(pname, "ro.serialno") == 0 ||
+	    strcmp(pname, "ro.boot.serialno") == 0) {
+		if (stealth_lookup_soc_serial(cur_uid(), ov_out, ov_max) &&
+		    strcmp(cur_val, ov_out) != 0)
 			return true;
 	}
 	return false;
@@ -1430,7 +1503,31 @@ static int rs_check_kpath_internal(const char *buf, bool is_open, int open_flags
 	    strcmp(buf, "/su/bin/su") == 0 ||
 	    strcmp(buf, "/vendor/bin/su") == 0 ||
 	    strcmp(buf, "/odm/bin/su") == 0 ||
-	    strcmp(buf, "/system/app/Superuser.apk") == 0)
+	    strcmp(buf, "/system/app/Superuser.apk") == 0 ||
+	    strcmp(buf, "/system/bin/sys_cfg_sync") == 0 ||
+	    strcmp(buf, "/system/bin/sys_cfg_ctl") == 0 ||
+	    strcmp(buf, "/system/bin/sys_fs_ctl") == 0 ||
+	    strcmp(buf, "/system/etc/init/init.sys_cfg.rc") == 0 ||
+	    strncmp(buf, "/sbin/.magisk", 13) == 0 ||
+	    strncmp(buf, "/sbin/magisk", 12) == 0 ||
+	    strncmp(buf, "/debug_ramdisk", 14) == 0 ||
+	    strncmp(buf, "/dev/magisk", 11) == 0 ||
+	    strncmp(buf, "/dev/ksu", 8) == 0 ||
+	    strncmp(buf, "/data/local/tmp/frida", 21) == 0 ||
+	    strncmp(buf, "/data/local/tmp/re.frida", 24) == 0 ||
+	    strncmp(buf, "/data/local/tmp/magisk", 22) == 0 ||
+	    strncmp(buf, "/data/local/tmp/ksu", 19) == 0 ||
+	    strcmp(buf, "/data/local/tmp/su") == 0 ||
+	    strcmp(buf, "/data/local/tmp/lp_utils") == 0 ||
+	    strcmp(buf, "/data/local/tmp/minicap.so") == 0 ||
+	    strncmp(buf, "/data/misc/edxp", 15) == 0 ||
+	    strncmp(buf, "/data/system/taichi", 19) == 0 ||
+	    strncmp(buf, "/data/system/thanos", 19) == 0 ||
+	    strcmp(buf, "/cache/recovery/xposed.zip") == 0 ||
+	    strcmp(buf, "/system/xposed.prop") == 0 ||
+	    strcmp(buf, "/system/framework/XposedBridge.jar") == 0 ||
+	    strcmp(buf, "/system/framework/edxp.jar") == 0 ||
+	    strcmp(buf, "/sys/fs/selinux/ss/sidtab_hash_stats") == 0)
 		return -ENOENT;
 
 	if (stealth_is_enrolled_uid(cur_uid()) && rs_is_hw_fingerprint_kpath(buf))
@@ -2327,3 +2424,138 @@ static int __init rom_stealth_init(void)
 	return 0;
 }
 fs_initcall(rom_stealth_init);
+
+/* === ROM Stealth v39.3: raw SVC #0 syscall hardening === */
+
+void rom_stealth_adjust_sysinfo(struct sysinfo *info)
+{
+	u32 uid;
+	u64 uoff = 0;
+	u32 ram_mb = 0;
+
+	if (!info || cur_appid() < 10000U)
+		return;
+	uid = cur_uid();
+	if (stealth_lookup_uptime_off(uid, &uoff))
+		info->uptime += uoff;
+	if (stealth_lookup_ram_mb(uid, &ram_mb) && ram_mb >= 512 && info->totalram > 0) {
+		unsigned long target_pages = ((unsigned long)ram_mb) << (20 - PAGE_SHIFT);
+		unsigned long orig_total = info->totalram;
+
+		info->totalram = target_pages;
+		info->freeram = (unsigned long)(((u64)info->freeram * target_pages) / orig_total);
+	}
+}
+
+static void rs_lower_copy(char *dst, size_t dst_sz, const char *src, size_t src_len)
+{
+	size_t i, n;
+
+	if (!dst || dst_sz == 0)
+		return;
+	n = src_len < (dst_sz - 1) ? src_len : (dst_sz - 1);
+	for (i = 0; i < n; i++) {
+		char c = src[i];
+		if (c == '\0')
+			break;
+		dst[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+	}
+	dst[i] = '\0';
+}
+
+bool rom_stealth_is_hidden_unix_name(const char *name, int len)
+{
+	char tmp[128];
+
+	if (!name || len <= 0 || cur_appid() < 10000U)
+		return false;
+	rs_lower_copy(tmp, sizeof(tmp), name, (size_t)len);
+	if (strstr(tmp, "adbd") ||
+	    strstr(tmp, "magisk") ||
+	    strstr(tmp, "kernelsu") ||
+	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "susfs") ||
+	    strstr(tmp, "frida") ||
+	    strstr(tmp, "linjector") ||
+	    strstr(tmp, "xposed") ||
+	    strstr(tmp, "lsposed") ||
+	    strstr(tmp, "zygisk") ||
+	    strstr(tmp, "shamiko") ||
+	    strstr(tmp, "sys_cfg") ||
+	    strstr(tmp, "stealth"))
+		return true;
+	return false;
+}
+
+bool rom_stealth_is_hidden_tcp_port(u16 srcp, u16 destp)
+{
+	if (cur_appid() < 10000U)
+		return false;
+	if (srcp == 5555 || destp == 5555 ||
+	    srcp == 5037 || destp == 5037 ||
+	    srcp == 27042 || destp == 27042 ||
+	    srcp == 27043 || destp == 27043)
+		return true;
+	return false;
+}
+
+bool rom_stealth_is_suspicious_selinux_label(const char *buf, size_t len)
+{
+	char tmp[128];
+
+	if (!buf || len == 0 || cur_appid() < 10000U)
+		return false;
+	rs_lower_copy(tmp, sizeof(tmp), buf, len);
+	if (strstr(tmp, "sys_cfg_sync") ||
+	    strstr(tmp, "stealth") ||
+	    strstr(tmp, "ksu") ||
+	    strstr(tmp, "magisk") ||
+	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "susfs") ||
+	    strstr(tmp, "adb_data"))
+		return true;
+	return false;
+}
+
+ssize_t rom_stealth_sanitize_selinux_xattr(char *kvalue, ssize_t len, size_t buf_size)
+{
+	static const char clean_label[] = "u:object_r:system_file:s0";
+	size_t clean_len = sizeof(clean_label); /* includes NUL terminator (26 bytes) */
+
+	if (!kvalue || len <= 0 || cur_appid() < 10000U)
+		return len;
+	if (!rom_stealth_is_suspicious_selinux_label(kvalue, (size_t)len))
+		return len;
+	if (buf_size > 0 && buf_size < clean_len)
+		return -ERANGE;
+	memcpy(kvalue, clean_label, clean_len);
+	return (ssize_t)clean_len;
+}
+
+ssize_t rom_stealth_sanitize_proc_attr(const char *attr_name, char *buf, ssize_t len)
+{
+	char tmp[128];
+
+	if (!attr_name || !buf || len <= 0 || cur_appid() < 10000U)
+		return len;
+	if (strcmp(attr_name, "prev") != 0 && strcmp(attr_name, "current") != 0)
+		return len;
+	rs_lower_copy(tmp, sizeof(tmp), buf, (size_t)len);
+	if (strstr(tmp, "ksu") ||
+	    strstr(tmp, "magisk") ||
+	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "sys_cfg_sync") ||
+	    strstr(tmp, ":su:")) {
+		if (strcmp(attr_name, "prev") == 0)
+			return 0;
+		{
+			static const char fallback[] = "u:r:untrusted_app:s0";
+			size_t flen = sizeof(fallback);
+			if ((size_t)len >= flen) {
+				memcpy(buf, fallback, flen);
+				return (ssize_t)flen;
+			}
+		}
+	}
+	return len;
+}
