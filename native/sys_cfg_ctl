@@ -732,6 +732,7 @@ write_sprop_file() {
     HW="$(sed -n 's/^HARDWARE=//p' "$CONF" | head -n 1)"
     FP="$(sed -n 's/^FINGERPRINT=//p' "$CONF" | head -n 1)"
     SER="$(sed -n 's/^SERIAL=//p' "$CONF" | head -n 1)"
+    SOC_SER="$(sed -n 's/^SOC_SERIAL=//p' "$CONF" | head -n 1)"
 
     local BLOW BUSER BHOST BBAND
     BLOW="$(printf '%s' "$BRAND" | tr 'A-Z' 'a-z')"
@@ -802,6 +803,17 @@ write_sprop_file() {
         fi
         [ -n "$HW" ] && printf 'ro.hardware=%s\nro.boot.hardware=%s\n' "$HW" "$HW"
         [ -n "$SER" ] && printf 'ro.serialno=%s\nro.boot.serialno=%s\n' "$SER" "$SER"
+        [ -n "$SOC_SER" ] && printf 'ro.boot.cpuid=0x%s\n' "$SOC_SER"
+        printf 'ro.boot.bootreason=cold\n'
+        if [ "$BLOW" = "xiaomi" ] || [ "$BLOW" = "redmi" ] || [ "$BLOW" = "poco" ]; then
+            local SSAID_S I_SEED D0 D1
+            SSAID_S="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
+            I_SEED="$(printf '%s' "${SSAID_S:-$SER}" | md5sum 2>/dev/null | tr -cd '0-9' | head -c 16)"
+            I_SEED="${I_SEED}1234567890123456"
+            D0="86$(printf '%s' "$I_SEED" | cut -c1-13)"
+            D1="86$(printf '%s' "$I_SEED" | cut -c4-16)"
+            printf 'ro.ril.miui.imei0=%s\nro.ril.miui.imei1=%s\n' "$D0" "$D1"
+        fi
         if [ -n "$FP" ]; then
             for pfx in ro.build ro.system.build ro.vendor.build ro.odm.build ro.product.build ro.system_ext.build ro.bootimage.build; do
                 printf '%s.fingerprint=%s\n' "$pfx" "$FP"

@@ -79,15 +79,9 @@ public final class StealthProfileHook {
             vArr = new String[n];
             int idx = 0;
             for (Map.Entry<String, String> e : sProps.entrySet()) {
-                String k = e.getKey();
-                if ("ro.board.platform".equals(k)) continue;
-                kArr[idx] = k;
+                kArr[idx] = e.getKey();
                 vArr[idx] = e.getValue();
                 idx++;
-            }
-            if (idx < n) {
-                kArr = java.util.Arrays.copyOf(kArr, idx);
-                vArr = java.util.Arrays.copyOf(vArr, idx);
             }
         }
         try {
@@ -1604,14 +1598,51 @@ public final class StealthProfileHook {
                 ? cfgModel
                 : (!TextUtils.isEmpty(Build.MODEL) ? Build.MODEL : "Android");
 
+        final boolean deepNative = !"0".equals(map.get("DEEP_NATIVE"));
+        String socSerialCfg = map.get("SOC_SERIAL");
+        String cpuidHex = null;
+        if (!TextUtils.isEmpty(socSerialCfg)) {
+            cpuidHex = socSerialCfg.startsWith("0x") || socSerialCfg.startsWith("0X")
+                    ? socSerialCfg.toLowerCase(java.util.Locale.US)
+                    : ("0x" + socSerialCfg.toLowerCase(java.util.Locale.US));
+        }
+
         if (sStock) {
+            synchronized (sProps) {
+                if (!TextUtils.isEmpty(serialCfg)) {
+                    putProp("ro.serialno", serialCfg);
+                    putProp("ro.boot.serialno", serialCfg);
+                }
+                if (!TextUtils.isEmpty(cpuidHex)) {
+                    putProp("ro.boot.cpuid", cpuidHex);
+                }
+                if (!TextUtils.isEmpty(sImei0)) {
+                    putProp("ro.ril.miui.imei0", sImei0);
+                }
+                if (!TextUtils.isEmpty(sImei1)) {
+                    putProp("ro.ril.miui.imei1", sImei1);
+                }
+                putProp("ro.boot.bootreason", "cold");
+                if (!TextUtils.isEmpty(Build.VERSION.INCREMENTAL)) {
+                    putProp("ro.system.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.vendor.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.odm.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.bootimage.build.version.incremental", Build.VERSION.INCREMENTAL);
+                }
+                if (!TextUtils.isEmpty(Build.ID)) {
+                    putProp("ro.system.build.id", Build.ID);
+                    putProp("ro.odm.build.id", Build.ID);
+                    putProp("ro.bootimage.build.id", Build.ID);
+                }
+            }
+            if (deepNative) {
+                pushNativePropsFromMap();
+            }
             if (!fromKernelPrctl) {
                 writeOemOtaCertsZip(confPath);
             }
             return;
         }
-
-        final boolean deepNative = !"0".equals(map.get("DEEP_NATIVE"));
 
         String brand = map.get("BRAND");
         String mfg = map.get("MANUFACTURER");
@@ -1772,16 +1803,21 @@ public final class StealthProfileHook {
                         putProp("ro.build.version.release", rel);
                         putProp("ro.system.build.version.release", rel);
                         putProp("ro.vendor.build.version.release", rel);
+                        putProp("ro.odm.build.version.release", rel);
                         putProp("ro.product.build.version.release", rel);
                         putProp("ro.build.id", bid);
                         putProp("ro.build.display.id", bid);
                         putProp("ro.system.build.id", bid);
                         putProp("ro.vendor.build.id", bid);
+                        putProp("ro.odm.build.id", bid);
                         putProp("ro.product.build.id", bid);
+                        putProp("ro.bootimage.build.id", bid);
                         putProp("ro.build.version.incremental", inc);
                         putProp("ro.system.build.version.incremental", inc);
                         putProp("ro.vendor.build.version.incremental", inc);
+                        putProp("ro.odm.build.version.incremental", inc);
                         putProp("ro.product.build.version.incremental", inc);
+                        putProp("ro.bootimage.build.version.incremental", inc);
                     }
                     String tail = fp.substring(c2 + 1);
                     String btype = "user";
@@ -1838,6 +1874,14 @@ public final class StealthProfileHook {
                     putProp("ro.vendor.build.security_patch", secPatch);
                 }
             }
+            if (!TextUtils.isEmpty(cpuidHex)) {
+                putProp("ro.boot.cpuid", cpuidHex);
+            }
+            if ("xiaomi".equals(bLow) || "redmi".equals(bLow) || "poco".equals(bLow)) {
+                if (!TextUtils.isEmpty(sImei0)) putProp("ro.ril.miui.imei0", sImei0);
+                if (!TextUtils.isEmpty(sImei1)) putProp("ro.ril.miui.imei1", sImei1);
+            }
+            putProp("ro.boot.bootreason", "cold");
             putProp("ro.crypto.state", "encrypted");
             putProp("ro.oem_unlock_supported", "0");
             putProp("sys.oem_unlock_allowed", "0");

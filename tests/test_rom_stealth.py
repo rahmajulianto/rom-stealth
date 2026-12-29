@@ -1927,7 +1927,15 @@ class RomStealthTests(unittest.TestCase):
         self.assertNotIn('System.loadLibrary("android_prop_compat")', hook_src)
         self.assertIn("SystemProperties.readStealthKernelConf()", hook_src)
         self.assertIn("SystemProperties.setProcessNativeProps(", hook_src)
-        self.assertIn('"ro.board.platform".equals(k)', hook_src)
+        self.assertNotIn('"ro.board.platform".equals(k)', hook_src)
+        self.assertIn('putProp("ro.boot.cpuid", cpuidHex)', hook_src)
+        self.assertIn('putProp("ro.ril.miui.imei0", sImei0)', hook_src)
+        self.assertIn('putProp("ro.odm.build.version.incremental", inc)', hook_src)
+        self.assertIn('putProp("ro.boot.bootreason", "cold")', hook_src)
+        ctl_src = (REPO_ROOT / "native/sys_cfg_ctl").read_text(encoding="utf-8")
+        self.assertIn("ro.boot.cpuid=0x%s", ctl_src)
+        self.assertIn("ro.ril.miui.imei0=%s", ctl_src)
+        self.assertIn("ro.boot.bootreason=cold", ctl_src)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
