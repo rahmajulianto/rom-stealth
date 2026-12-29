@@ -275,6 +275,49 @@ public final class StealthProfileHook {
         return (sEnrolled && !TextUtils.isEmpty(sWifiBssid)) ? sWifiBssid : null;
     }
 
+    public static android.net.DhcpInfo getSpoofedDhcpInfo(android.net.DhcpInfo orig) {
+        if (!sEnrolled || orig == null || orig.ipAddress == 0 || !isUserAppProcess()) {
+            return orig;
+        }
+        String seed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (getActivePackageName() != null ? getActivePackageName() : "stealth");
+        int h = seed.hashCode();
+        int third = 10 + (Math.abs(h) % 220);
+        int host = 20 + (Math.abs(h >>> 8) % 200);
+        android.net.DhcpInfo out = new android.net.DhcpInfo();
+        // Little-endian IPv4 as expected by Android DhcpInfo
+        out.ipAddress = (192) | (168 << 8) | (third << 16) | (host << 24);
+        out.gateway = (192) | (168 << 8) | (third << 16) | (1 << 24);
+        out.netmask = 0x00FFFFFF;
+        out.dns1 = out.gateway;
+        out.dns2 = (8) | (8 << 8) | (8 << 16) | (8 << 24);
+        out.serverAddress = out.gateway;
+        out.leaseDuration = 86400;
+        return out;
+    }
+
+    public static double getSpoofedBatteryCapacityMah() {
+        if (!sEnrolled || !isUserAppProcess()) {
+            return -1.0;
+        }
+        String seed = !TextUtils.isEmpty(sSsaid) ? sSsaid : (getActivePackageName() != null ? getActivePackageName() : "stealth");
+        double[] buckets = new double[] { 3800.0, 4000.0, 4200.0, 4500.0, 5000.0 };
+        int idx = Math.abs(seed.hashCode()) % buckets.length;
+        return buckets[idx];
+    }
+
+    public static int adjustBatteryChargeCounter(int origMicroAh) {
+        if (!sEnrolled || origMicroAh <= 0 || !isUserAppProcess()) {
+            return origMicroAh;
+        }
+        double cap = getSpoofedBatteryCapacityMah();
+        if (cap <= 0.0) {
+            return origMicroAh;
+        }
+        long scaled = Math.round(((double) origMicroAh) * (cap / 4000.0));
+        if (scaled <= 0L) return origMicroAh;
+        return (int) Math.min(scaled, Integer.MAX_VALUE);
+    }
+
     public static String getSpoofedWifiSsid() {
         return (sEnrolled && !TextUtils.isEmpty(sWifiSsid)) ? sWifiSsid : null;
     }

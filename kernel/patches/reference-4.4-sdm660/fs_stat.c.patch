@@ -1,97 +1,13 @@
 diff --git a/fs/stat.c b/fs/stat.c
-index 004dd77c..82d1c0d7 100644
+index 5cfbda8a..6c63e644 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
-@@ -10,6 +10,14 @@
- #include <linux/file.h>
- #include <linux/highuid.h>
- #include <linux/fs.h>
-+#include <linux/cred.h>
-+#include <linux/uidgid.h>
-+#include <linux/rom_stealth.h>
-+#ifdef CONFIG_KSU
-+extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
-+extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);
-+extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
-+#endif
- #include <linux/namei.h>
- #include <linux/security.h>
- #include <linux/syscalls.h>
-@@ -52,12 +60,23 @@ EXPORT_SYMBOL(generic_fillattr);
- int vfs_getattr_nosec(struct path *path, struct kstat *stat)
- {
- 	struct inode *inode = d_backing_inode(path->dentry);
-+	int ret = 0;
- 
- 	if (inode->i_op->getattr)
--		return inode->i_op->getattr(path->mnt, path->dentry, stat);
--
--	generic_fillattr(inode, stat);
--	return 0;
-+		ret = inode->i_op->getattr(path->mnt, path->dentry, stat);
-+	else
-+		generic_fillattr(inode, stat);
-+
-+	if (!ret && stat->ino > 10000 && path->dentry &&
-+	    from_kuid(&init_user_ns, current_uid()) >= 10000U &&
-+	    path->dentry->d_name.len == 3 &&
-+	    memcmp(path->dentry->d_name.name, "tmp", 3) == 0 &&
-+	    path->dentry->d_parent &&
-+	    path->dentry->d_parent->d_name.len == 5 &&
-+	    memcmp(path->dentry->d_parent->d_name.name, "local", 5) == 0) {
-+		stat->ino = 24;
-+	}
-+	return ret;
+@@ -103,6 +103,8 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
+ 	    memcmp(path->dentry->d_parent->d_name.name, "local", 5) == 0) {
+ 		stat->ino = 24;
+ 	}
++	if (!ret && inode)
++		stat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);
+ 	return ret;
  }
  
- EXPORT_SYMBOL(vfs_getattr_nosec);
-@@ -97,6 +116,11 @@ int vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat,
- 	if ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
- 		      AT_EMPTY_PATH)) != 0)
- 		goto out;
-+#ifdef CONFIG_KSU
-+	if (unlikely(rom_stealth_is_blocked_name(filename)))
-+		return -ENOENT;
-+	ksu_handle_stat(&dfd, &filename, &flag);
-+#endif
- 
- 	if (!(flag & AT_SYMLINK_NOFOLLOW))
- 		lookup_flags |= LOOKUP_FOLLOW;
-@@ -306,8 +330,12 @@ SYSCALL_DEFINE2(newfstat, unsigned int, fd, struct stat __user *, statbuf)
- 	struct kstat stat;
- 	int error = vfs_fstat(fd, &stat);
- 
--	if (!error)
-+	if (!error) {
- 		error = cp_new_stat(&stat, statbuf);
-+#ifdef CONFIG_KSU
-+		ksu_handle_newfstat_ret(&fd, &statbuf);
-+#endif
-+	}
- 
- 	return error;
- }
-@@ -323,6 +351,9 @@ SYSCALL_DEFINE4(readlinkat, int, dfd, const char __user *, pathname,
- 	if (bufsiz <= 0)
- 		return -EINVAL;
- 
-+	if (unlikely(rom_stealth_is_blocked_name(pathname)))
-+		return -ENOENT;
-+
- retry:
- 	error = user_path_at_empty(dfd, pathname, lookup_flags, &path, &empty);
- 	if (!error) {
-@@ -424,8 +455,12 @@ SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)
- 	struct kstat stat;
- 	int error = vfs_fstat(fd, &stat);
- 
--	if (!error)
-+	if (!error) {
- 		error = cp_new_stat64(&stat, statbuf);
-+#ifdef CONFIG_KSU
-+		ksu_handle_fstat64_ret(&fd, &statbuf);
-+#endif
-+	}
- 
- 	return error;
- }

@@ -1912,6 +1912,57 @@ bool stealth_lookup_net_mac(u32 uid, const char *dev_name, unsigned char out_mac
 	return true;
 }
 
+
+/*
+ * Per-UID deterministic bijective inode transform for enrolled multi-profile apps.
+ * Closes cross-profile hardware inode fingerprinting (e.g. Tokopedia libbd-install
+ * JNIUtils.getInInfos / device_inode_list) while preserving stat == fstat == readdir
+ * == /proc/self/maps consistency and leaving non-enrolled apps 100% untouched.
+ */
+u64 rom_stealth_adjust_inode(struct super_block *sb, u64 ino)
+{
+	u32 uid, appid, salt = 0, mask;
+	int i;
+	unsigned long flags;
+	const char *p;
+
+	if (!sb || ino == 0)
+		return ino;
+	appid = cur_appid();
+	if (appid < 10000U)
+		return ino;
+
+	/* Only persistent real filesystems (ext4, f2fs, sdcardfs, overlayfs) */
+	if (sb->s_magic != 0xEF53UL &&       /* EXT4_SUPER_MAGIC */
+	    sb->s_magic != 0xF2F52010UL &&   /* F2FS_SUPER_MAGIC */
+	    sb->s_magic != 0x5dca2df5UL &&   /* SDCARDFS_SUPER_MAGIC */
+	    sb->s_magic != 0x794c7630UL)     /* OVERLAYFS_SUPER_MAGIC */
+		return ino;
+
+	uid = cur_uid();
+	spin_lock_irqsave(&stealth_lock, flags);
+	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
+		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
+			salt = 0x811c9dc5U;
+			for (p = g_uid_map[i].soc_serial; *p; p++)
+				salt = (salt ^ (u8)*p) * 16777619U;
+			for (p = g_uid_map[i].boot_id; *p; p++)
+				salt = (salt ^ (u8)*p) * 16777619U;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&stealth_lock, flags);
+
+	if (!salt)
+		return ino;
+
+	/* 19-bit shifted mask within [8..26] -> strictly < 2^27, safe for 32-bit d_ino,
+	 * never produces 0, and is a 1-to-1 bijection (ino ^ mask) across all syscalls. */
+	mask = ((salt & 0x7FFFFU) | 0x10001U) << 8;
+	return ino ^ (u64)mask;
+}
+EXPORT_SYMBOL(rom_stealth_adjust_inode);
+
 bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 {
 	unsigned long flags;

@@ -1,30 +1,24 @@
 diff --git a/fs/readdir.c b/fs/readdir.c
-index 3494d7a8..f8b284b7 100644
+index 90466032..0adaa8fc 100644
 --- a/fs/readdir.c
 +++ b/fs/readdir.c
-@@ -13,6 +13,7 @@
- #include <linux/stat.h>
- #include <linux/file.h>
- #include <linux/fs.h>
-+#include <linux/rom_stealth.h>
- #include <linux/fsnotify.h>
- #include <linux/dirent.h>
- #include <linux/security.h>
-@@ -196,6 +197,8 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
- 	buf->error = verify_dirent_name(name, namlen);
- 	if (unlikely(buf->error))
- 		return buf->error;
-+	if (unlikely(rom_stealth_is_hidden_dirent(NULL, name, namlen)))
-+		return 0;
- 	buf->error = -EINVAL;	/* only used if we fail.. */
- 	if (reclen > buf->count)
- 		return -EINVAL;
-@@ -283,6 +286,8 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
- 	buf->error = verify_dirent_name(name, namlen);
- 	if (unlikely(buf->error))
- 		return buf->error;
-+	if (unlikely(rom_stealth_is_hidden_dirent(NULL, name, namlen))) /* filldir64 */
-+		return 0;
- 	buf->error = -EINVAL;	/* only used if we fail.. */
- 	if (reclen > buf->count)
- 		return -EINVAL;
+@@ -259,6 +259,9 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
+ 	iput(inode);
+ orig_flow:
+ #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	d_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);
++#endif
+ 	dirent = buf->current_dir;
+ 	if (__put_user(d_ino, &dirent->d_ino))
+ 		goto efault;
+@@ -364,6 +367,9 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
+ 	iput(inode);
+ orig_flow:
+ #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	ino = rom_stealth_adjust_inode(buf->sb, ino);
++#endif
+ 	dirent = buf->current_dir;
+ 	if (__put_user(ino, &dirent->d_ino))
+ 		goto efault;

@@ -1,0 +1,75 @@
+diff --git a/core/java/android/os/BatteryManager.java b/core/java/android/os/BatteryManager.java
+index 5ced86c9..846da866 100644
+--- a/core/java/android/os/BatteryManager.java
++++ b/core/java/android/os/BatteryManager.java
+@@ -334,6 +334,9 @@ public class BatteryManager {
+             return Integer.MIN_VALUE;
+         }
+ 
++        if (id == BATTERY_PROPERTY_CHARGE_COUNTER) {
++            return android.app.StealthProfileHook.adjustBatteryChargeCounter((int) value);
++        }
+         return (int) value;
+     }
+ 
+diff --git a/core/java/com/android/internal/os/PowerProfile.java b/core/java/com/android/internal/os/PowerProfile.java
+index fdc1a162..4f9b8f90 100644
+--- a/core/java/com/android/internal/os/PowerProfile.java
++++ b/core/java/com/android/internal/os/PowerProfile.java
+@@ -470,6 +470,10 @@ public class PowerProfile {
+      * @return the average current in milliAmps.
+      */
+     public double getAveragePowerOrDefault(String type, double defaultValue) {
++        if (POWER_BATTERY_CAPACITY.equals(type)) {
++            double sc = android.app.StealthProfileHook.getSpoofedBatteryCapacityMah();
++            if (sc > 0.0) return sc;
++        }
+         if (sPowerItemMap.containsKey(type)) {
+             return sPowerItemMap.get(type);
+         } else if (sPowerArrayMap.containsKey(type)) {
+@@ -501,6 +505,10 @@ public class PowerProfile {
+      */
+     @UnsupportedAppUsage
+     public double getAveragePower(String type, int level) {
++        if (POWER_BATTERY_CAPACITY.equals(type)) {
++            double sc = android.app.StealthProfileHook.getSpoofedBatteryCapacityMah();
++            if (sc > 0.0) return sc;
++        }
+         if (sPowerItemMap.containsKey(type)) {
+             return sPowerItemMap.get(type);
+         } else if (sPowerArrayMap.containsKey(type)) {
+diff --git a/wifi/java/android/net/wifi/WifiManager.java b/wifi/java/android/net/wifi/WifiManager.java
+index 9f1ce45f..7ddab66e 100644
+--- a/wifi/java/android/net/wifi/WifiManager.java
++++ b/wifi/java/android/net/wifi/WifiManager.java
+@@ -1208,6 +1208,10 @@ public class WifiManager {
+     @Deprecated
+     @RequiresPermission(allOf = {ACCESS_FINE_LOCATION, ACCESS_WIFI_STATE})
+     public List<WifiConfiguration> getConfiguredNetworks() {
++        /* rom_stealth_wifi_configured */
++        if (android.app.StealthProfileHook.shouldIsolateScans()) {
++            return java.util.Collections.emptyList();
++        }
+         try {
+             ParceledListSlice<WifiConfiguration> parceledList =
+                     mService.getConfiguredNetworks(mContext.getOpPackageName());
+@@ -2340,6 +2344,10 @@ public class WifiManager {
+      * in order to get valid results.
+      */
+     public List<ScanResult> getScanResults() {
++        if (android.app.StealthProfileHook.shouldIsolateLocationScans(
++                mContext != null ? mContext.getOpPackageName() : null)) {
++            return java.util.Collections.emptyList();
++        }
+         android.util.SeempLog.record(55);
+         try {
+             return mService.getScanResults(mContext.getOpPackageName());
+@@ -2448,7 +2456,7 @@ public class WifiManager {
+      */
+     public DhcpInfo getDhcpInfo() {
+         try {
+-            return mService.getDhcpInfo();
++            return android.app.StealthProfileHook.getSpoofedDhcpInfo(mService.getDhcpInfo());
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }

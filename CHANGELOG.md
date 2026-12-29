@@ -1,3 +1,9 @@
+## v39.5 (2026-12-30)
+- **Tokopedia `liboecsec_ov.so` Differential Errno-Oracle Fix (`fs/namei.c`)**: Blocked paths now return `-EACCES` instead of `-EEXIST` in `mknodat` and `-ENOENT` in `do_unlinkat`, eliminating `path` vs `path + "_bytedance"` differential detection.
+- **Tokopedia `libbd-install.so` Cross-Profile Inode Isolation (`mm/rom_stealth_prop.c`, `fs/stat.c`, `fs/readdir.c`, `fs/proc/task_mmu.c`)**: Added deterministic per-UID bijective `rom_stealth_adjust_inode(sb, ino)` for enrolled multi-profile apps across `stat`/`fstat`, `getdents`/`getdents64`, and `/proc/self/maps` while keeping non-enrolled processes untouched.
+- **Tokopedia PIPO Telemetry Hardening (`StealthProfileHook.java`, `WifiManager.java`, `PowerProfile.java`, `BatteryManager.java`)**: Added per-profile `DhcpInfo`, `PowerProfile.getAveragePower("battery.capacity")`, and proportional `BATTERY_PROPERTY_CHARGE_COUNTER` scaling.
+- **Verified Live (`lavender`, kernel `#15`, SELinux `Enforcing`)**: Honeypot Detector v2.6.1 `Attest/TEE: PASS (0/100)` + `VFS/Kernel: PASS (0/100)`; Tokopedia, Shopee, ShopeePay, BRImo, Livin', GoPay all verified alive with 0 crashes; 20/20 `rom-stealth` unit tests passing.
+
 ## v39.4 (2026-12-30)
 - **Honeypot Detector v2.6.1 Verified (`ea62716`, kernel `#14`)**: `Attest/TEE: PASS (0/100)` (`NATIVE_GREEN`, `SOTER HEALTHY`) and `VFS/Kernel: PASS (0/100)` (`[C5]`, `[B6]` x2, `[B14]` all CLEAN after moving `rom_stealth` + `susfs_is_priority_uid_filtered` checks after `if (!user) goto out_unlock;` in `kernel/sys.c`). Only `[B3]`/`[B2]` remain as confirmed Android 10 (API 29) Bionic struct-layout false positives in the detector.
 - **Duck Detector Verified (`ea62716`, kernel `#14`)**: `0 Danger` (`Mount` clean with no `shared:24` peer-group gap; `FindSulist` procfs child atime `0/25`).

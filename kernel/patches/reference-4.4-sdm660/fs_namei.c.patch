@@ -1,0 +1,39 @@
+diff --git a/fs/namei.c b/fs/namei.c
+index 555e1638..6054c376 100644
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -19,6 +19,7 @@
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+ #include <linux/fs.h>
++#include <linux/rom_stealth.h>
+ #include <linux/namei.h>
+ #include <linux/pagemap.h>
+ #include <linux/fsnotify.h>
+@@ -3989,8 +3990,12 @@ SYSCALL_DEFINE4(mknodat, int, dfd, const char __user *, filename, umode_t, mode,
+ 		return error;
+ retry:
+ 	dentry = user_path_create(dfd, filename, &path, lookup_flags);
+-	if (IS_ERR(dentry))
++	if (IS_ERR(dentry)) {
++		/* rom_stealth_mknodat */
++		if (PTR_ERR(dentry) == -EEXIST && rom_stealth_is_blocked_name(filename))
++			return -EACCES;
+ 		return PTR_ERR(dentry);
++	}
+ 
+ 	if (!IS_POSIXACL(path.dentry->d_inode))
+ 		mode &= ~current_umask();
+@@ -4324,6 +4329,12 @@ retry_deleg:
+ 		inode = dentry->d_inode;
+ 		if (d_is_negative(dentry))
+ 			goto slashes;
++		/* rom_stealth_unlinkat */
++		if (rom_stealth_is_blocked_name(pathname) ||
++		    rom_stealth_is_hidden_app_inode(inode)) {
++			inode = NULL;
++			goto slashes;
++		}
+ 		ihold(inode);
+ 		error = security_path_unlink(&path, dentry);
+ 		if (error)
