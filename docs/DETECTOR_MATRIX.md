@@ -2,7 +2,17 @@
 
 This matrix records the exact detector checks verified live on Xiaomi Redmi Note 7 (`lavender`, serial `ea62716`) running NusantaraProject LTS Android 10 (`v21b` / `v22`, Linux `4.4.247-perf`), along with the module responsible for each check.
 
-## Live Baseline Summary (`v24` Unified Target-Hardened Build)
+## Live Baseline Summary (`v39.3` Final Build — `lavender` `ea62716`, 2026-12-29)
+
+- **Duck Detector (`com.eltavine.duckdetector` `2026.12.29-0dc398fa5e3c`)**: **`0 Danger`, `0 Warning`, `22 Ready`, `0 Pending`, `Overview: Clear`** (`Bootloader: Locked and attested verified` via native AlwaysStrong + shipped `ro.boot.vbmeta.digest`, `Location Risk: No local contract mismatch observed`, `ADB Runtime: Clear`, `ART Runtime: Clear`, `Custom ROM: Clear`, `Kernel Check: Clear`).
+- **Play Integrity**: `Device is certified` + `[MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY]` (native `AlwaysStrongEngine` + RKP Manufacturer Auto-Match, zero Zygisk).
+- **Banking & Wallet Live Check**:
+  - `ShopeePay` (`com.shopeepay.id`): passes phone login to `OtpVerifyActivity` with `0` `error: 90309999` across `default`, `TEST12` (`Mi MIX 3 5G`, `DEEP_NATIVE=1`), and `TERWOK` (`Samsung SM-G9650`).
+  - `BRImo` (`id.co.bri.brimo`) & `Livin' by Mandiri` (`id.bmri.livin`): pass Promon SHIELD / DexGuard self-ptrace checks (stock `TracerPid` preserved in `fs/proc/array.c`) with `0` crashes.
+  - `GoPay` (`com.gojek.gopay`), `Play Store`, `StealthLocation`, `StealthProfiles`: all running cleanly with `0` `SIGSEGV`.
+- **Zero-Real-Location-Leak Live Proof**: With `StealthLocation` active, GMS `FusedLocationProvider` (`fine` & `coarse`) and all `LocationManager` providers (`gps`/`network`/`fused`/`passive`) stay locked onto mock coordinates; user apps see `isFromMockProvider() == false`, `WIFI_SCAN_COUNT=0`, `CELL_ALL_COUNT=0`, `CELL_LOC=null`, `CELL_NEIGHBOR_COUNT=0`, `CELL_REQ_UPDATE_COUNT=0`, `NMEA_COUNT=0`, while `Settings -> Wi-Fi` continues scanning nearby APs normally.
+
+### Historical Baseline (`v24` Unified Target-Hardened Build)
 
 - **VD Infos (`ru.vd171.vdinfos.compat` v2.28, 1119 probes)**:
   - Default Stock profile on `lavender` (`v24`, auto-detected `Redmi Note 7` / `lavender`): dropped from `9` divergences (`v22`) -> `7` (`v23`) -> **`5` divergences** (`446` match), with **`0` divergences across all 13 primary categories** (`Identity` 123, `Fingerprint` 16, `Telephony / RIL` 48, `Network` 53, `Locale / Time` 3, `Boot / Kernel` 48, `Build / ROM` 261, `Hardware` 57, `Display` 3, `Sensors` 2, `Media / DRM` 3, `Storage`, `Process` 15):
@@ -23,7 +33,7 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | Card | Observed Status (`v21b`/`v22`) | Observed Verdict / Quick Facts | Responsible ROM Stealth Module(s) | Notes |
 | --- | --- | --- | --- | --- |
 | ADB Runtime | `CLEAR` | `ADB state consistent` (`ADB: Not observed`, `Contradictions: 0`, `USB: No functions`) | `bionic` (`SystemProperties`), `kernel` (`rom_stealth_maybe_wrap_prop_file` shmem shadow for `system_prop:s0`, `/dev/socket/adbd` block), `services` (`SettingsProvider` null `verifier_verify_adb_installs`, `AMS` `USB_STATE` sanitize) | All 4 read paths (raw `prop_area` mmap, libc, `Settings.Global`, sticky broadcast) return consistent non-ADB state |
-| ART Runtime | `CLEAR` | `No ART method-flag or debugger signals` (`Methods: Clean`, `Debugger: Off`, `TracerPid: 0`) | `kernel` (`fs/proc/array.c` TracerPid mask, `net/unix/af_unix.c` `@jdwp-control` block) | No runtime ART hooking frameworks injected |
+| ART Runtime | `CLEAR` | `No ART method-flag or debugger signals` (`Methods: Clean`, `Debugger: Off`) | `kernel` (`net/unix/af_unix.c` `@jdwp-control` block; **stock `TracerPid` preserved in `fs/proc/array.c` since `v39.2`** for Promon SHIELD / DexGuard self-ptrace compatibility) | No runtime ART hooking frameworks injected |
 | Custom ROM | `CLEAR` | `No custom ROM signatures` (`ROMs: None`, `Build: None`, `Runtime: None`, `Native: None`) | `bionic` (`ro.nad.*`/`ro.lineage.*`/`ro.du.*` hiding), `servicemanager` (hides `lineage*` services), `kernel` (`fs/open.c` blocks `/system/addon.d`, `security/selinux` hides `lineage_*` & `backuptool`), `device/rom_stealth.mk` (`/metadata`, `/linkerconfig`), stock build props | Requires stock-like `ro.build.*` props and removing `ro.build.selinux=1` |
 | Kernel Check | `CLEAR` | `No suspicious kernel markers` (`Identity: Clean`, `Boot: Clean`, `Behavior: OK`) | Stock clean kernel `uname` (no `dirty`/`lineage`/`nad`/`eng` tokens) | Verified via `stealthctl.py verify-device` |
 | Play Integrity Fix | `CLEAR` | `No Play Integrity residue surfaced` (`Direct: None`, `Review: None`, `Props: Clean`, `Native: Clean`) | Clean AOSP without hardcoded `PixelPropsUtils` / PIF hooks | Hardcoded ROM spoofers were stripped prior to `v18` |
@@ -43,7 +53,7 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | Virtualization | `INFO` | `Virtualization scan has reduced coverage` (`Danger: 0`, `Review: 0`, `Host: 0`) | `kernel` (`fs/stat.c` `/data/local/tmp` inode `24`), clean hardware props | 0 findings |
 | Zygisk | `INFO` | `Zygisk result needs more support` (`FD trap: Clean`, `Native: Ready`) | No Zygisk runtime loaded | Clean |
 | Zygote heap residue | `INFO` | `Unsupported` | N/A on Android 10 ART | Informational |
-| Bootloader | `DANGER` (Hardware TEE) | `5 critical boot integrity signal(s)` (`State: Unlocked`, `Proof: Attest`, `Tier: TEE`, `Trust: Google`) | **Hardware boundary (out of ROM software scope)** | Signed inside hardware TrustZone/TEE `RootOfTrust` (`verifiedBootState=ORANGE`, `deviceLocked=false`). Only a hardware-locked bootloader with OEM-signed AVB chain or an external hardware keybox changes TEE `RootOfTrust`. |
+| Bootloader | `CLEAR` (`v39.3` with AlwaysStrong) / `DANGER` (stock without keybox) | `Locked and attested verified` (`v39.3` with native AlwaysStrong + exact `ro.boot.vbmeta.digest`) | `AlwaysStrongEngine` + `KeyStore.java` + `init` (`ro.boot.vbmeta.digest`) | Without AlwaysStrong/keybox, hardware TrustZone/TEE reports unlocked `RootOfTrust` (`verifiedBootState=ORANGE`). |
 
 ## VD Infos Key Probes
 

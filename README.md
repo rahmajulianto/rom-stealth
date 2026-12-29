@@ -12,7 +12,7 @@
 [![Tests](https://img.shields.io/badge/unit%20tests-20%2F20%20passing-22C55E?style=flat-square)](#testing)
 [![License](https://img.shields.io/badge/License-Apache%202.0-64748B?style=flat-square)](LICENSE)
 
-[Features](#what-it-does) • [Live Proof](#live-proof) • [Quickstart](#quickstart) • [Kernel Guide (ID)](docs/KERNEL_GUIDE.md) • [Compatibility](docs/COMPATIBILITY.md) • [Changelog](CHANGELOG.md)
+[Features](#what-it-does) • [Live Proof](#live-proof) • [Quickstart](#quickstart) • [Porting ke ROM HP Lain (ID)](docs/PORTING_OTHER_ROM.md) • [Kernel Guide (ID)](docs/KERNEL_GUIDE.md) • [Compatibility](docs/COMPATIBILITY.md) • [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -97,7 +97,7 @@ mka bootimage framework services SettingsProvider Settings StealthProfiles \
 python3 rom-stealth/stealthctl.py verify-device --serial <adb_serial>
 ```
 
-> Need step-by-step kernel patching, GKI porting, partial flashing, or troubleshooting? Read **[docs/KERNEL_GUIDE.md](docs/KERNEL_GUIDE.md)**.
+> Mau port seluruh stack (Kernel + `NonGKI_Kernel_Build_2nd` SUSFS + Bionic v39.3 + Native HMA + AlwaysStrong + Zero-Real-Location-Leak + Device/Vendor) ke **ROM dan HP lain**? Ikuti panduan lengkap langkah demi langkah di **[docs/PORTING_OTHER_ROM.md](docs/PORTING_OTHER_ROM.md)** dan **[docs/KERNEL_GUIDE.md](docs/KERNEL_GUIDE.md)**.
 
 ---
 
@@ -117,7 +117,7 @@ python3 rom-stealth/stealthctl.py verify-device --serial <adb_serial>
 | `app/StealthProfiles/` | Source-built priv-app (`BUILD_PACKAGE`, multi-profile UI, `.tar.gz` backup/restore) |
 | `config/` | `profiles.json`, `default_hidden_packages.json`, `oem_signers.json` |
 | `device/rom_stealth.mk` | Drop-in product makefile |
-| `docs/` | [KERNEL_GUIDE.md](docs/KERNEL_GUIDE.md), [COMPATIBILITY.md](docs/COMPATIBILITY.md), [DETECTOR_MATRIX.md](docs/DETECTOR_MATRIX.md) |
+| `docs/` | [PORTING_OTHER_ROM.md](docs/PORTING_OTHER_ROM.md), [KERNEL_GUIDE.md](docs/KERNEL_GUIDE.md), [COMPATIBILITY.md](docs/COMPATIBILITY.md), [DETECTOR_MATRIX.md](docs/DETECTOR_MATRIX.md) |
 | `tests/test_rom_stealth.py` | Unit tests for multi-kernel/multi-Android synthetic patching, idempotency, and report parsing |
 
 </details>
