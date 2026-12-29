@@ -1933,9 +1933,11 @@ class RomStealthTests(unittest.TestCase):
         self.assertIn('putProp("ro.odm.build.version.incremental", inc)', hook_src)
         self.assertIn('putProp("ro.boot.bootreason", "cold")', hook_src)
         ctl_src = (REPO_ROOT / "native/sys_cfg_ctl").read_text(encoding="utf-8")
+        self.assertIn("build_luhn_imei_ctl()", ctl_src)
         self.assertIn("ro.boot.cpuid=0x%s", ctl_src)
         self.assertIn("ro.ril.miui.imei0=%s", ctl_src)
         self.assertIn("ro.boot.bootreason=cold", ctl_src)
+        self.assertIn('if [ "${DN_VAL:-1}" = "1" ]; then', ctl_src)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

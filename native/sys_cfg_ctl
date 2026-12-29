@@ -715,12 +715,107 @@ write_preset() {
     chmod 644 "$CONF"
 }
 
+# Exact 32-bit FNV-1a + Luhn IMEI matching StealthProfileHook.buildLuhnImei(tac8, seed, salt)
+build_luhn_imei_ctl() {
+    local TAC="$1" SEED="$2" SALT="$3"
+    local H B I C SNR BODY SUM=0 D CHECK
+    # 0x811c9dc5 = -2128831035, 0x9e3779b9 = -1640531527, 0x01000193 = 16777619
+    H=$(( -2128831035 ^ (SALT * -1640531527) ))
+    if [ -n "$SEED" ]; then
+        for B in $(printf '%s' "$SEED" | od -An -tu1 2>/dev/null); do
+            H=$(( (H ^ B) * 16777619 ))
+        done
+    fi
+    if [ "$H" -ge 0 ]; then
+        SNR=$(( H % 1000000 ))
+    else
+        SNR=$(( ((H % 1000000) + 1967296) % 1000000 ))
+    fi
+    BODY="$(printf '%s%06d' "$TAC" "$SNR")"
+    I=0
+    while [ "$I" -lt 14 ]; do
+        C="${BODY:$I:1}"
+        D="$C"
+        if [ $(( I & 1 )) -eq 1 ]; then
+            D=$(( D * 2 ))
+            [ "$D" -gt 9 ] && D=$(( D - 9 ))
+        fi
+        SUM=$(( SUM + D ))
+        I=$(( I + 1 ))
+    done
+    CHECK=$(( (10 - (SUM % 10)) % 10 ))
+    printf '%s%d' "$BODY" "$CHECK"
+}
+
 write_sprop_file() {
     local CONF="$1" DST="$2"
     [ -f "$CONF" ] || return 1
     local PRESET MODEL BRAND MANUF DEVICE PROD BOARD PLAT HW FP SER
     PRESET="$(sed -n 's/^PRESET=//p' "$CONF" | head -n 1)"
-    [ "$PRESET" = "stock" ] && { rm -f "$DST" 2>/dev/null; return 1; }
+    SER="$(sed -n 's/^SERIAL=//p' "$CONF" | head -n 1)"
+    SOC_SER="$(sed -n 's/^SOC_SERIAL=//p' "$CONF" | head -n 1)"
+    SSAID_S="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
+    if [ "$PRESET" = "stock" ]; then
+        local TMP="${DST}.tmp" HINC HID HBRAND HBRAND_L HMANUF HMODEL HDEV HNAME HBOARD HPLAT HHW HFP HREL HSDK HSP HFLAV HDESC ISEED IM0 IM1
+        HBRAND="$(getprop ro.product.brand 2>/dev/null)"
+        HBRAND_L="$(printf '%s' "$HBRAND" | tr 'A-Z' 'a-z')"
+        HMANUF="$(getprop ro.product.manufacturer 2>/dev/null)"
+        HMODEL="$(getprop ro.product.model 2>/dev/null)"
+        HDEV="$(getprop ro.product.device 2>/dev/null)"
+        HNAME="$(getprop ro.product.name 2>/dev/null)"
+        HBOARD="$(getprop ro.product.board 2>/dev/null)"
+        HPLAT="$(getprop ro.board.platform 2>/dev/null)"
+        HHW="$(getprop ro.hardware 2>/dev/null)"
+        HFP="$(getprop ro.build.fingerprint 2>/dev/null)"
+        HREL="$(getprop ro.build.version.release 2>/dev/null)"
+        HSDK="$(getprop ro.build.version.sdk 2>/dev/null)"
+        HSP="$(getprop ro.build.version.security_patch 2>/dev/null)"
+        HINC="$(getprop ro.build.version.incremental 2>/dev/null)"
+        HID="$(getprop ro.build.id 2>/dev/null)"
+        HFLAV="$(getprop ro.build.flavor 2>/dev/null)"
+        HDESC="$(getprop ro.build.description 2>/dev/null)"
+        ISEED="${SSAID_S:-$SER}"
+        {
+            [ -n "$HBRAND" ] && printf 'ro.product.brand=%s\n' "$HBRAND"
+            [ -n "$HMANUF" ] && printf 'ro.product.manufacturer=%s\n' "$HMANUF"
+            [ -n "$HMODEL" ] && printf 'ro.product.model=%s\n' "$HMODEL"
+            [ -n "$HDEV" ] && printf 'ro.product.device=%s\nro.build.product=%s\n' "$HDEV" "$HDEV"
+            [ -n "$HNAME" ] && printf 'ro.product.name=%s\n' "$HNAME"
+            [ -n "$HBOARD" ] && printf 'ro.product.board=%s\n' "$HBOARD"
+            [ -n "$HPLAT" ] && printf 'ro.board.platform=%s\n' "$HPLAT"
+            [ -n "$HHW" ] && printf 'ro.hardware=%s\nro.boot.hardware=%s\n' "$HHW" "$HHW"
+            [ -n "$HFP" ] && printf 'ro.build.fingerprint=%s\n' "$HFP"
+            [ -n "$HREL" ] && printf 'ro.build.version.release=%s\n' "$HREL"
+            [ -n "$HSDK" ] && printf 'ro.build.version.sdk=%s\n' "$HSDK"
+            [ -n "$HSP" ] && printf 'ro.build.version.security_patch=%s\n' "$HSP"
+            [ -n "$HFLAV" ] && printf 'ro.build.flavor=%s\n' "$HFLAV"
+            [ -n "$HDESC" ] && printf 'ro.build.description=%s\n' "$HDESC"
+            printf 'ro.build.type=user\nro.build.tags=release-keys\n'
+            [ -n "$SER" ] && printf 'ro.serialno=%s\nro.boot.serialno=%s\n' "$SER" "$SER"
+            [ -n "$SOC_SER" ] && printf 'ro.boot.cpuid=0x%s\n' "$SOC_SER"
+            printf 'ro.boot.bootreason=cold\n'
+            if [ -n "$ISEED" ] && { [ "$HBRAND_L" = "xiaomi" ] || [ "$HBRAND_L" = "redmi" ] || [ "$HBRAND_L" = "poco" ]; }; then
+                IM0="$(build_luhn_imei_ctl 86741204 "$ISEED" 1)"
+                IM1="$(build_luhn_imei_ctl 86741204 "$ISEED" 2)"
+                printf 'ro.ril.miui.imei0=%s\nro.ril.miui.imei1=%s\n' "$IM0" "$IM1"
+            fi
+            if [ -n "$HINC" ]; then
+                for pfx in ro.build ro.system.build ro.vendor.build ro.odm.build ro.bootimage.build; do
+                    printf '%s.version.incremental=%s\n' "$pfx" "$HINC"
+                done
+            fi
+            if [ -n "$HID" ]; then
+                for pfx in ro.build ro.system.build ro.odm.build ro.bootimage.build; do
+                    printf '%s.id=%s\n' "$pfx" "$HID"
+                done
+                printf 'ro.build.display.id=%s\n' "$HID"
+            fi
+            printf 'ro.crypto.state=encrypted\nro.oem_unlock_supported=0\nsys.oem_unlock_allowed=0\n'
+            printf 'ro.boot.verifiedbootstate=green\nro.boot.veritymode=enforcing\nro.boot.flash.locked=1\n'
+            printf 'ro.boot.vbmeta.device_state=locked\nvendor.boot.vbmeta.device_state=locked\n'
+        } > "$TMP" 2>/dev/null && mv -f "$TMP" "$DST" 2>/dev/null
+        return $?
+    fi
 
     MODEL="$(sed -n 's/^MODEL=//p' "$CONF" | head -n 1)"
     BRAND="$(sed -n 's/^BRAND=//p' "$CONF" | head -n 1)"
@@ -806,12 +901,10 @@ write_sprop_file() {
         [ -n "$SOC_SER" ] && printf 'ro.boot.cpuid=0x%s\n' "$SOC_SER"
         printf 'ro.boot.bootreason=cold\n'
         if [ "$BLOW" = "xiaomi" ] || [ "$BLOW" = "redmi" ] || [ "$BLOW" = "poco" ]; then
-            local SSAID_S I_SEED D0 D1
-            SSAID_S="$(sed -n 's/^SSAID=//p' "$CONF" | head -n 1)"
-            I_SEED="$(printf '%s' "${SSAID_S:-$SER}" | md5sum 2>/dev/null | tr -cd '0-9' | head -c 16)"
-            I_SEED="${I_SEED}1234567890123456"
-            D0="86$(printf '%s' "$I_SEED" | cut -c1-13)"
-            D1="86$(printf '%s' "$I_SEED" | cut -c4-16)"
+            local I_SEED D0 D1
+            I_SEED="${SSAID_S:-$SER}"
+            D0="$(build_luhn_imei_ctl 86741204 "$I_SEED" 1)"
+            D1="$(build_luhn_imei_ctl 86741204 "$I_SEED" 2)"
             printf 'ro.ril.miui.imei0=%s\nro.ril.miui.imei1=%s\n' "$D0" "$D1"
         fi
         if [ -n "$FP" ]; then
@@ -926,7 +1019,7 @@ publish_profile() {
             fi
 
             # Pre-generate .stealth_sprop before app launch so Bionic (32/64-bit) & kernel build.prop shadow have 0ms readiness
-            if [ "${DN_VAL:-1}" = "1" ] && [ "$PRESET_VAL" != "stock" ]; then
+            if [ "${DN_VAL:-1}" = "1" ]; then
                 if write_sprop_file "$CONF" "/data/data/$PKG/.stealth_sprop"; then
                     SPROP_PATH="/data/data/$PKG/.stealth_sprop"
                     chown "$UID_NUM:$UID_NUM" "$SPROP_PATH" 2>/dev/null
@@ -958,7 +1051,7 @@ publish_profile() {
             if [ "${DN_VAL:-1}" = "1" ] && [ -n "$SOC_HEX" ]; then
                 if [ "$PRESET_VAL" = "stock" ]; then
                     detect_host_device
-                    printf '%s|%s|%s|%s|%s|%s||0|\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" > "$KERNEL_MAP" 2>/dev/null
+                    printf '%s|%s|%s|%s|%s|%s|%s|0|\n' "$UID_NUM" "$HOST_CPU_HW" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "0" "$SPROP_PATH" > "$KERNEL_MAP" 2>/dev/null
                 else
                     [ -z "$HW_VAL" ] && { detect_host_device; HW_VAL="$HOST_CPU_HW"; }
                     printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$UID_NUM" "$HW_VAL" "$SOC_HEX" "${BOOT_HEX:-00000000000000000000000000000000}" "${UP_OFF:-0}" "${RAM_VAL:-0}" "$SPROP_PATH" "${STOR_VAL:-0}" "$BRAND_VAL" > "$KERNEL_MAP" 2>/dev/null
