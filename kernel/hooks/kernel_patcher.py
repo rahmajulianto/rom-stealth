@@ -393,6 +393,20 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fs_proc_task_mmu.c.patch",
     ))
+    if tmmu_c.is_file() and "seq_file_path(m, file," in tmmu_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            tmmu_c,
+            "kernel.proc_maps.prop_clean",
+            "g_rs_props_dev",
+            [
+                (
+                    "linux-4.4..6.12-show_map_vma-clean-prop",
+                    "\tdev_t dev = 0;\n\tconst char *name = NULL;\n\n\tif (file) {\n\t\tstruct inode *inode = file_inode(vma->vm_file);\n\t\tif (unlikely(rom_stealth_is_hidden_map_file(file)))\n\t\t\treturn;",
+                    "\tdev_t dev = 0;\n\tconst char *name = NULL;\n\tbool is_rs_prop = false;\n\n\tif (file) {\n\t\tstruct inode *inode = file_inode(vma->vm_file);\n\t\tstruct dentry *rs_d = file->f_path.dentry;\n\t\tif (unlikely(rom_stealth_is_hidden_map_file(file)))\n\t\t\treturn;\n\t\tif (rs_d && rs_d->d_name.name && d_unlinked(rs_d) &&\n\t\t    rs_d->d_name.len > 11 && memcmp(rs_d->d_name.name, \"u:object_r:\", 11) == 0)\n\t\t\tis_rs_prop = true;",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     pbase_c = kdir / "fs/proc/base.c"
     res.append(_add_include(pbase_c, "kernel.proc_map_files", "#include <linux/rom_stealth.h>", ["#include <linux/proc_fs.h>"], dry_run))
@@ -438,28 +452,28 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         reference_patch=f"{REF_DIR}/fs_proc_uptime.c.patch",
     ))
 
+    # Note (v39.2): Keep stock TracerPid in fs/proc/array.c. Unconditionally zeroing TracerPid
+    # breaks Promon SHIELD / DexGuard self-ptrace canaries (BRImo, Livin' Mandiri).
     arr_c = kdir / "fs/proc/array.c"
-    if arr_c.is_file() and "#include <linux/cred.h>" not in arr_c.read_text(encoding="utf-8", errors="ignore"):
-        res.append(_add_include(arr_c, "kernel.proc_tracerpid.inc", "#include <linux/cred.h>", ["#include <linux/types.h>", "#include <linux/errno.h>"], dry_run))
-    res.append(apply_anchor_variants(
-        arr_c,
-        "kernel.proc_tracerpid",
-        "rom_stealth_tracer_pid",
-        [
-            (
-                "linux-4.4..4.14-task_state",
-                "\t\ttgid, pid_nr_ns(pid, ns), ppid, tpid,",
-                "\t\ttgid, pid_nr_ns(pid, ns), ppid, (from_kuid(&init_user_ns, current_uid()) >= 10000 ? 0 : tpid), /* rom_stealth_tracer_pid */",
-            ),
-            (
-                "linux-4.19+-seq_put_decimal",
-                "\tseq_put_decimal_ull(m, \"\\nTracerPid:\\t\", tpid);",
-                "\tseq_put_decimal_ull(m, \"\\nTracerPid:\\t\", (from_kuid(&init_user_ns, current_uid()) >= 10000 ? 0 : tpid)); /* rom_stealth_tracer_pid */",
-            ),
-        ],
-        dry_run=dry_run,
-        reference_patch=f"{REF_DIR}/fs_proc_array.c.patch",
-    ))
+    if arr_c.is_file() and "rom_stealth_tracer_pid" in arr_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            arr_c,
+            "kernel.proc_tracerpid.revert",
+            "/* stock_tracerpid_clean */",
+            [
+                (
+                    "revert-linux-4.4..4.14-task_state",
+                    "\t\ttgid, pid_nr_ns(pid, ns), ppid, (from_kuid(&init_user_ns, current_uid()) >= 10000 ? 0 : tpid), /* rom_stealth_tracer_pid */",
+                    "\t\ttgid, pid_nr_ns(pid, ns), ppid, tpid, /* stock_tracerpid_clean */",
+                ),
+                (
+                    "revert-linux-4.19+-seq_put_decimal",
+                    "\tseq_put_decimal_ull(m, \"\\nTracerPid:\\t\", (from_kuid(&init_user_ns, current_uid()) >= 10000 ? 0 : tpid)); /* rom_stealth_tracer_pid */",
+                    "\tseq_put_decimal_ull(m, \"\\nTracerPid:\\t\", tpid); /* stock_tracerpid_clean */",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     # 9. net/unix/af_unix.c: hide abstract @jdwp-control socket from uid >= 10000
     af_unix = kdir / "net/unix/af_unix.c"
@@ -950,7 +964,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..6.12-proc_namespace-helper",
                     '#include "internal.h"',
-                    '#include "internal.h"\n#include <linux/cred.h>\n\nstatic inline bool rom_stealth_hide_mount(const char *dev, const char *mp)\n{\n\tif (from_kuid(&init_user_ns, current_uid()) < 10000U)\n\t\treturn false;\n\tif (dev && (strstr(dev, "usb-ffs") || strstr(dev, "/adb") ||\n\t\t    strstr(dev, "magisk") || strstr(dev, "kernelsu") ||\n\t\t    !strcmp(dev, "adb")))\n\t\treturn true;\n\tif (mp && (strstr(mp, "usb-ffs") || strstr(mp, "/adb") ||\n\t\t   strstr(mp, "magisk") || strstr(mp, "kernelsu")))\n\t\treturn true;\n\treturn false;\n}',
+                    '#include "internal.h"\n#include <linux/cred.h>\n\nstatic inline bool rom_stealth_hide_mount(const char *dev, const char *mp)\n{\n\tif (from_kuid(&init_user_ns, current_uid()) < 10000U)\n\t\treturn false;\n\tif (dev && (strstr(dev, "magisk") || strstr(dev, "kernelsu")))\n\t\treturn true;\n\tif (mp && (strstr(mp, "magisk") || strstr(mp, "kernelsu")))\n\t\treturn true;\n\treturn false;\n}',
                 ),
             ],
             dry_run=dry_run,
@@ -1093,7 +1107,7 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "fs/proc/task_mmu.c", "kernel.proc_maps", "rom_stealth_is_hidden_map_file"),
         audit_marker(kdir / "fs/proc/base.c", "kernel.proc_map_files", "rom_stealth_is_hidden_map_file"),
         audit_marker(kdir / "fs/proc/uptime.c", "kernel.proc_uptime", "stealth_lookup_uptime_off"),
-        audit_marker(kdir / "fs/proc/array.c", "kernel.proc_tracerpid", "rom_stealth_tracer_pid"),
+        PatchResult("kernel.proc_tracerpid", str(kdir / "fs/proc/array.c"), "FAIL" if (kdir / "fs/proc/array.c").is_file() and "rom_stealth_tracer_pid" in (kdir / "fs/proc/array.c").read_text(encoding="utf-8", errors="ignore") else "OK", "Stock TracerPid preserved (Promon/DexGuard safe)"),
         audit_marker(kdir / "net/unix/af_unix.c", "kernel.jdwp_socket", "jdwp-control"),
         audit_marker(kdir / "kernel/sys.c", "kernel.getpriority_uid", "rom_stealth_is_strict_applist_current()"),
         audit_marker(kdir / "kernel/sys.c", "kernel.prctl", "0x53544C54U"),

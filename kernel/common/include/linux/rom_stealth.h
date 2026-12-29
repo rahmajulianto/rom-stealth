@@ -31,6 +31,7 @@ void rom_stealth_fill_oem_kstat(struct kstat *stat);
 struct file *rom_stealth_open_oem_marker_file(const char *path);
 void rom_stealth_adjust_statfs(const char __user *pathname, struct kstatfs *st);
 struct file *rom_stealth_maybe_wrap_prop_file(struct file *orig);
+extern dev_t g_rs_props_dev;
 
 bool stealth_is_enrolled_uid(u32 uid);
 bool stealth_lookup_hw(u32 uid, char *out, size_t len);

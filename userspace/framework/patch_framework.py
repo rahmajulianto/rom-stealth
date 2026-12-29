@@ -431,6 +431,32 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
     ))
     if sp.is_file():
         sp_txt = sp.read_text(encoding="utf-8", errors="ignore")
+        if "native_report_sysprop_change();" in sp_txt and "readStealthKernelConf(" not in sp_txt:
+            res.append(apply_anchor_variants(
+                sp,
+                "framework.SystemProperties.stealth_kernel_conf",
+                "readStealthKernelConf()",
+                [
+                    (
+                        "aosp10..14-stealth-kernel-conf",
+                        "    private static native void native_report_sysprop_change();",
+                        "    private static native void native_report_sysprop_change();\n"
+                        "    private static native String native_read_stealth_kernel_conf();\n\n"
+                        "    /** @hide */\n"
+                        "    public static String readStealthKernelConf() {\n"
+                        "        return native_read_stealth_kernel_conf();\n"
+                        "    }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        elif "readStealthKernelConf(" in sp_txt:
+            res.append(PatchResult(
+                "framework.SystemProperties.stealth_kernel_conf",
+                str(sp),
+                "ALREADY",
+                "readStealthKernelConf already present",
+            ))
         if "native_get_int(" in sp_txt:
             res.append(apply_anchor_variants(
                 sp,
@@ -473,6 +499,59 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 ],
                 dry_run=dry_run,
             ))
+
+    sp_jni = fwb / "core/jni/android_os_SystemProperties.cpp"
+    if sp_jni.is_file():
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.headers",
+            "#include <sys/syscall.h>",
+            [
+                (
+                    "aosp10..14-sp-jni-headers",
+                    "#include <nativehelper/ScopedUtfChars.h>",
+                    "#include <nativehelper/ScopedUtfChars.h>\n#include <sys/syscall.h>\n#include <unistd.h>",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.stealth_kernel_conf",
+            "SystemProperties_read_stealth_kernel_conf",
+            [
+                (
+                    "aosp10..14-sp-jni-conf",
+                    "void SystemProperties_report_sysprop_change(JNIEnv /**env*/, jobject /*clazz*/)\n{\n    report_sysprop_change();\n}",
+                    "void SystemProperties_report_sysprop_change(JNIEnv /**env*/, jobject /*clazz*/)\n{\n    report_sysprop_change();\n}\n\n"
+                    "jstring SystemProperties_read_stealth_kernel_conf(JNIEnv *env, jobject /*clazz*/)\n{\n"
+                    "    char buf[16384];\n"
+                    "    long n = syscall(SYS_prctl, static_cast<unsigned long>(0x53544C54UL),\n"
+                    "                     reinterpret_cast<unsigned long>(buf),\n"
+                    "                     static_cast<unsigned long>(sizeof(buf)), 0UL, 0UL);\n"
+                    "    if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {\n"
+                    "        return nullptr;\n"
+                    "    }\n"
+                    "    buf[n] = 0;\n"
+                    "    return env->NewStringUTF(buf);\n}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.register_stealth_conf",
+            '"native_read_stealth_kernel_conf"',
+            [
+                (
+                    "aosp10..14-sp-jni-reg",
+                    '        { "native_report_sysprop_change", "()V",\n          (void*) SystemProperties_report_sysprop_change },',
+                    '        { "native_report_sysprop_change", "()V",\n          (void*) SystemProperties_report_sysprop_change },\n'
+                    '        { "native_read_stealth_kernel_conf", "()Ljava/lang/String;",\n          (void*) SystemProperties_read_stealth_kernel_conf },',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     # 6. Settings.java: Secure, System, and Global getStringForUser
     st = fwb / "core/java/android/provider/Settings.java"
@@ -610,12 +689,17 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
     res.append(apply_anchor_variants(
         tm,
         "framework.TelephonyManager.getAllCellInfo",
-        "StealthProfileHook.shouldIsolateScans()",
+        "StealthProfileHook.shouldIsolateLocationScans(",
         [
+            (
+                "aosp10..14-getAllCellInfo-upgrade",
+                "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }",
+                "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return java.util.Collections.emptyList();\n        }",
+            ),
             (
                 "aosp10..14-getAllCellInfo",
                 "    public List<CellInfo> getAllCellInfo() {\n        try {",
-                "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
+                "    public List<CellInfo> getAllCellInfo() {\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
             ),
         ],
         dry_run=dry_run,
@@ -623,6 +707,72 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
     ))
     if tm.is_file():
         tm_txt = tm.read_text(encoding="utf-8", errors="ignore")
+        if "public CellLocation getCellLocation() {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getCellLocation",
+                "/* rom_stealth_tm_cell_loc */",
+                [
+                    (
+                        "aosp10-caf-getCellLocation",
+                        "    public CellLocation getCellLocation() {\n        android.util.SeempLog.record(49);",
+                        "    public CellLocation getCellLocation() {\n        /* rom_stealth_tm_cell_loc */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return null;\n        }\n        android.util.SeempLog.record(49);",
+                    ),
+                    (
+                        "aosp10..14-getCellLocation",
+                        "    public CellLocation getCellLocation() {\n        try {",
+                        "    public CellLocation getCellLocation() {\n        /* rom_stealth_tm_cell_loc */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return null;\n        }\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public List<NeighboringCellInfo> getNeighboringCellInfo() {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.getNeighboringCellInfo",
+                "/* rom_stealth_tm_neighbor_cell */",
+                [
+                    (
+                        "aosp10-caf-getNeighboringCellInfo",
+                        "    public List<NeighboringCellInfo> getNeighboringCellInfo() {\n        android.util.SeempLog.record(50);",
+                        "    public List<NeighboringCellInfo> getNeighboringCellInfo() {\n        /* rom_stealth_tm_neighbor_cell */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return java.util.Collections.emptyList();\n        }\n        android.util.SeempLog.record(50);",
+                    ),
+                    (
+                        "aosp10..11-getNeighboringCellInfo",
+                        "    public List<NeighboringCellInfo> getNeighboringCellInfo() {\n        try {",
+                        "    public List<NeighboringCellInfo> getNeighboringCellInfo() {\n        /* rom_stealth_tm_neighbor_cell */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            return java.util.Collections.emptyList();\n        }\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "requestCellInfoUpdate(" in tm_txt and "@NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {" in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.requestCellInfoUpdate",
+                "/* rom_stealth_tm_req_cell */",
+                [
+                    (
+                        "aosp10..14-requestCellInfoUpdate",
+                        "    public void requestCellInfoUpdate(\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        try {",
+                        "    public void requestCellInfoUpdate(\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        /* rom_stealth_tm_req_cell */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            executor.execute(() -> callback.onCellInfo(java.util.Collections.emptyList()));\n            return;\n        }\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "public void requestCellInfoUpdate(@NonNull WorkSource workSource," in tm_txt:
+            res.append(apply_anchor_variants(
+                tm,
+                "framework.TelephonyManager.requestCellInfoUpdateWorkSource",
+                "/* rom_stealth_tm_req_cell_ws */",
+                [
+                    (
+                        "aosp10..14-requestCellInfoUpdate-ws",
+                        "    public void requestCellInfoUpdate(@NonNull WorkSource workSource,\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        try {",
+                        "    public void requestCellInfoUpdate(@NonNull WorkSource workSource,\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        /* rom_stealth_tm_req_cell_ws */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(getOpPackageName())) {\n            executor.execute(() -> callback.onCellInfo(java.util.Collections.emptyList()));\n            return;\n        }\n        try {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
         if "public String getDeviceId() {" in tm_txt:
             res.append(apply_anchor_variants(
                 tm,
@@ -842,13 +992,18 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
             dry_run=dry_run,
         ))
 
-    # 10. WifiManager.java: isolate nearby AP scan results for spoofed profiles
+    # 10. WifiManager.java: isolate nearby AP scan results for enrolled profiles & when StealthLocation mock is active
     wm = fwb / "wifi/java/android/net/wifi/WifiManager.java"
     wm_mainline = False
     if not wm.is_file():
         wm = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java"
         wm_mainline = True
     if wm.is_file():
+        wm_scan_guard = (
+            "        try { if (Boolean.TRUE.equals(Class.forName(\"android.app.StealthProfileHook\").getMethod(\"shouldIsolateLocationScans\", String.class).invoke(null, mContext != null ? mContext.getOpPackageName() : null))) { return java.util.Collections.emptyList(); } } catch (Throwable ignored) {}"
+            if wm_mainline else
+            "        if (android.app.StealthProfileHook.shouldIsolateLocationScans(\n                mContext != null ? mContext.getOpPackageName() : null)) {\n            return java.util.Collections.emptyList();\n        }"
+        )
         wm_guard = (
             "        try { if (Boolean.TRUE.equals(Class.forName(\"android.app.StealthProfileHook\").getMethod(\"shouldIsolateScans\").invoke(null))) { return java.util.Collections.emptyList(); } } catch (Throwable ignored) {}"
             if wm_mainline else
@@ -857,17 +1012,22 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             wm,
             "framework.WifiManager.getScanResults",
-            "shouldIsolateScans",
+            "shouldIsolateLocationScans",
             [
+                (
+                    "aosp10-getScanResults-upgrade",
+                    "    public List<ScanResult> getScanResults() {\n        if (android.app.StealthProfileHook.shouldIsolateScans()) {\n            return java.util.Collections.emptyList();\n        }",
+                    f"    public List<ScanResult> getScanResults() {{\n{wm_scan_guard}",
+                ),
                 (
                     "aosp10-getScanResults",
                     "    public List<ScanResult> getScanResults() {\n        android.util.SeempLog.record(55);",
-                    f"    public List<ScanResult> getScanResults() {{\n{wm_guard}\n        android.util.SeempLog.record(55);",
+                    f"    public List<ScanResult> getScanResults() {{\n{wm_scan_guard}\n        android.util.SeempLog.record(55);",
                 ),
                 (
                     "aosp10..14-clean-getScanResults",
                     "    public List<ScanResult> getScanResults() {\n        try {",
-                    f"    public List<ScanResult> getScanResults() {{\n{wm_guard}\n        try {{",
+                    f"    public List<ScanResult> getScanResults() {{\n{wm_scan_guard}\n        try {{",
                 ),
             ],
             dry_run=dry_run,
@@ -883,6 +1043,95 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                         "aosp10..14-getConfiguredNetworks",
                         "    public List<WifiConfiguration> getConfiguredNetworks() {\n        try {",
                         f"    public List<WifiConfiguration> getConfiguredNetworks() {{\n        /* rom_stealth_wifi_configured */\n{wm_guard}\n        try {{",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+
+    # 10b. WifiScanner.java: block GMS NLP & user-app Wi-Fi scan callbacks while StealthLocation mock is active
+    ws = fwb / "wifi/java/android/net/wifi/WifiScanner.java"
+    if not ws.is_file():
+        ws = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiScanner.java"
+    if ws.is_file():
+        ws_txt = ws.read_text(encoding="utf-8", errors="ignore")
+        if "public List<ScanResult> getSingleScanResults() {" in ws_txt:
+            res.append(apply_anchor_variants(
+                ws,
+                "framework.WifiScanner.getSingleScanResults",
+                "/* rom_stealth_ws_single_scan */",
+                [
+                    (
+                        "aosp10..14-getSingleScanResults",
+                        "    public List<ScanResult> getSingleScanResults() {\n        validateChannel();",
+                        "    public List<ScanResult> getSingleScanResults() {\n        /* rom_stealth_ws_single_scan */\n        if (android.app.StealthProfileHook.shouldIsolateLocationScans(\n                mContext != null ? mContext.getOpPackageName() : null)) {\n            return new ArrayList<ScanResult>();\n        }\n        validateChannel();",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "case CMD_SCAN_RESULT :" in ws_txt and "case CMD_FULL_SCAN_RESULT :" in ws_txt:
+            res.append(apply_anchor_variants(
+                ws,
+                "framework.WifiScanner.ServiceHandler",
+                "/* rom_stealth_ws_handler */",
+                [
+                    (
+                        "aosp10..11-ServiceHandler-scan-results",
+                        """                case CMD_SCAN_RESULT :
+                    ((ScanListener) listener).onResults(
+                            ((ParcelableScanData) msg.obj).getResults());
+                    return;
+                case CMD_FULL_SCAN_RESULT :
+                    ScanResult result = (ScanResult) msg.obj;
+                    ((ScanListener) listener).onFullResult(result);
+                    return;
+                case CMD_SINGLE_SCAN_COMPLETED:
+                    if (DBG) Log.d(TAG, "removing listener for single scan");
+                    removeListener(msg.arg2);
+                    break;
+                case CMD_PNO_NETWORK_FOUND:
+                    ((PnoScanListener) listener).onPnoNetworkFound(
+                            ((ParcelableScanResults) msg.obj).getResults());
+                    return;""",
+                        """                /* rom_stealth_ws_handler */
+                case CMD_SCAN_RESULT : {
+                    ScanData[] scanResults = ((ParcelableScanData) msg.obj).getResults();
+                    if (android.app.StealthProfileHook.shouldIsolateLocationScans(
+                            mContext != null ? mContext.getOpPackageName() : null)
+                            && scanResults != null) {
+                        ScanData[] empty = new ScanData[scanResults.length];
+                        for (int i = 0; i < scanResults.length; i++) {
+                            ScanData sd = scanResults[i];
+                            empty[i] = (sd != null)
+                                    ? new ScanData(sd.getId(), sd.getFlags(),
+                                            sd.getBucketsScanned(), sd.getBandScanned(),
+                                            new ScanResult[0])
+                                    : new ScanData(0, 0, new ScanResult[0]);
+                        }
+                        scanResults = empty;
+                    }
+                    ((ScanListener) listener).onResults(scanResults);
+                    return;
+                }
+                case CMD_FULL_SCAN_RESULT :
+                    if (android.app.StealthProfileHook.shouldIsolateLocationScans(
+                            mContext != null ? mContext.getOpPackageName() : null)) {
+                        return;
+                    }
+                    ScanResult result = (ScanResult) msg.obj;
+                    ((ScanListener) listener).onFullResult(result);
+                    return;
+                case CMD_SINGLE_SCAN_COMPLETED:
+                    if (DBG) Log.d(TAG, "removing listener for single scan");
+                    removeListener(msg.arg2);
+                    break;
+                case CMD_PNO_NETWORK_FOUND:
+                    if (android.app.StealthProfileHook.shouldIsolateLocationScans(
+                            mContext != null ? mContext.getOpPackageName() : null)) {
+                        return;
+                    }
+                    ((PnoScanListener) listener).onPnoNetworkFound(
+                            ((ParcelableScanResults) msg.obj).getResults());
+                    return;""",
                     ),
                 ],
                 dry_run=dry_run,
@@ -1123,7 +1372,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         else:
             res.append(PatchResult("framework.Binder.appset_cb", str(bi), "NEEDS_PORT", "No exact onTransact anchor matched"))
 
-    # 16. Location.java: sanitize mock-location flags, parcel deserialization, and extras (A10-11 location/java & A12-14+ core/java)
+    # 16. Location.java: expose mock flag ONLY to system_server & GMS FLP, strip for ALL user apps
     loc = fwb / "core/java/android/location/Location.java"
     if not loc.is_file():
         loc = fwb / "location/java/android/location/Location.java"
@@ -1131,22 +1380,27 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         res.append(apply_anchor_variants(
             loc,
             "framework.Location.isMock",
-            "StealthProfileHook.shouldHideMockLocation()",
+            "StealthProfileHook.shouldExposeMockFlagToCaller()",
             [
                 (
                     "aosp12..14-isMock-provider-mask",
                     "    public boolean isMock() {\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
-                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldExposeMockFlagToCaller()) {\n            return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n        }\n        return false;\n    }",
                 ),
                 (
                     "aosp12..14-isMock",
                     "    public boolean isMock() {\n        return (mFieldsMask & HAS_MOCK_MASK) != 0;\n    }",
-                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_MASK) != 0;\n    }",
+                    "    public boolean isMock() {\n        if (android.app.StealthProfileHook.shouldExposeMockFlagToCaller()) {\n            return (mFieldsMask & HAS_MOCK_MASK) != 0;\n        }\n        return false;\n    }",
                 ),
                 (
                     "aosp10..11-isFromMockProvider",
                     "    public boolean isFromMockProvider() {\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
-                    "    public boolean isFromMockProvider() {\n        if (android.app.StealthProfileHook.shouldHideMockLocation()) return false;\n        return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n    }",
+                    "    public boolean isFromMockProvider() {\n        if (android.app.StealthProfileHook.shouldExposeMockFlagToCaller()) {\n            return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n        }\n        return false;\n    }",
+                ),
+                (
+                    "aosp10..11-isFromMockProvider-upgrade-hardcoded",
+                    "    public boolean isFromMockProvider() {\n        return false;\n    }",
+                    "    public boolean isFromMockProvider() {\n        if (android.app.StealthProfileHook.shouldExposeMockFlagToCaller()) {\n            return (mFieldsMask & HAS_MOCK_PROVIDER_MASK) != 0;\n        }\n        return false;\n    }",
                 ),
             ],
             dry_run=dry_run,
@@ -1159,17 +1413,17 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 (
                     "aosp12..14-setMock-provider-mask",
                     "    public void setMock(boolean mock) {\n        if (mock) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
-                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldHideMockLocation()) mock = false;\n        if (mock) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldStripMockFlagsInApp()) mock = false;\n        if (mock) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
                 ),
                 (
                     "aosp12..14-setMock",
                     "    public void setMock(boolean mock) {\n        setFlag(HAS_MOCK_MASK, mock);\n    }",
-                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldHideMockLocation()) mock = false;\n        setFlag(HAS_MOCK_MASK, mock);\n    }",
+                    "    public void setMock(boolean mock) {\n        /* rom_stealth_clear_mock_set */\n        if (mock && android.app.StealthProfileHook.shouldStripMockFlagsInApp()) mock = false;\n        setFlag(HAS_MOCK_MASK, mock);\n    }",
                 ),
                 (
                     "aosp10..11-setIsFromMockProvider",
                     "    public void setIsFromMockProvider(boolean isFromMockProvider) {\n        if (isFromMockProvider) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
-                    "    public void setIsFromMockProvider(boolean isFromMockProvider) {\n        /* rom_stealth_clear_mock_set */\n        if (isFromMockProvider && android.app.StealthProfileHook.shouldHideMockLocation()) {\n            isFromMockProvider = false;\n        }\n        if (isFromMockProvider) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
+                    "    public void setIsFromMockProvider(boolean isFromMockProvider) {\n        /* rom_stealth_clear_mock_set */\n        if (isFromMockProvider && android.app.StealthProfileHook.shouldStripMockFlagsInApp()) {\n            isFromMockProvider = false;\n        }\n        if (isFromMockProvider) {\n            mFieldsMask |= HAS_MOCK_PROVIDER_MASK;\n        } else {\n            mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;\n        }\n    }",
                 ),
             ],
             dry_run=dry_run,
@@ -1194,7 +1448,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
         ))
         loc_txt = loc.read_text(encoding="utf-8", errors="ignore")
         use_a12_mock_api = "void setMock(" in loc_txt
-        clear_mock_call = "l.setMock(false);" if use_a12_mock_api else "l.setIsFromMockProvider(false);"
+        clear_mock_call = "l.setMock(false);" if use_a12_mock_api else "l.mFieldsMask &= ~HAS_MOCK_PROVIDER_MASK;"
         res.append(apply_anchor_variants(
             loc,
             "framework.Location.parcel",
@@ -1205,7 +1459,7 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                     "            l.mExtras = Bundle.setDefusable(in.readBundle(), true);\n            return l;",
                     f"            l.mExtras = Bundle.setDefusable(in.readBundle(), true);\n"
                     f"            /* rom_stealth_parcel_mock_clean */\n"
-                    f"            if (android.app.StealthProfileHook.shouldHideMockLocation()) {{\n"
+                    f"            if (android.app.StealthProfileHook.shouldStripMockFlagsInApp()) {{\n"
                     f"                {clear_mock_call}\n"
                     f"                l.mExtras = android.app.StealthProfileHook.sanitizeLocationExtras(l.mExtras);\n"
                     f"            }}\n"
@@ -1813,10 +2067,10 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(fwb / "core/java/android/provider/Settings.java", "framework.Settings", "filterSettingForCallingUid"),
         audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager", "getSpoofedImei"),
         audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getMeid", 'meid.matches("^0+$")'),
-        audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getAllCellInfo", "shouldIsolateScans"),
+        audit_marker(fwb / "telephony/java/android/telephony/TelephonyManager.java", "framework.TelephonyManager.getAllCellInfo", "shouldIsolateLocationScans"),
         audit_marker(fwb / "core/java/android/accounts/AccountManager.java", "framework.AccountManager", "filterAccounts"),
         audit_marker(wi, "framework.WifiInfo", "getSpoofedWifiSsid"),
-        audit_marker(wm, "framework.WifiManager", "shouldIsolateScans"),
+        audit_marker(wm, "framework.WifiManager", "shouldIsolateLocationScans"),
         audit_marker(fwb / "core/java/android/app/KeyguardManager.java", "framework.KeyguardManager", "shouldForceDeviceSecure"),
         audit_marker(fwb / "core/java/android/hardware/Sensor.java", "framework.Sensor", "getSpoofedSensorVendor"),
         audit_marker(fwb / "media/java/android/media/MediaDrm.java", "framework.MediaDrm.java", "getSpoofedWidevineId"),
@@ -1833,15 +2087,27 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
     bi = fwb / "core/java/android/os/Binder.java"
     if bi.is_file():
         res.append(audit_marker(bi, "framework.Binder.appset_cb", "maybeBuildIncomingBinderData"))
+    ws = fwb / "wifi/java/android/net/wifi/WifiScanner.java"
+    if not ws.is_file():
+        ws = env.aosp_root / "packages/modules/Wifi/framework/java/android/net/wifi/WifiScanner.java"
+    if ws.is_file():
+        ws_txt = ws.read_text(encoding="utf-8", errors="ignore")
+        if "getSingleScanResults()" in ws_txt:
+            res.append(audit_marker(ws, "framework.WifiScanner.getSingleScanResults", "rom_stealth_ws_single_scan"))
+        if "CMD_SCAN_RESULT" in ws_txt:
+            res.append(audit_marker(ws, "framework.WifiScanner.ServiceHandler", "rom_stealth_ws_handler"))
     loc = fwb / "core/java/android/location/Location.java"
     if not loc.is_file():
         loc = fwb / "location/java/android/location/Location.java"
     if loc.is_file():
-        res.append(audit_marker(loc, "framework.Location.isMock", "StealthProfileHook.shouldHideMockLocation()"))
+        res.append(audit_marker(loc, "framework.Location.isMock", "StealthProfileHook.shouldExposeMockFlagToCaller()"))
         res.append(audit_marker(loc, "framework.Location.getExtras", "sanitizeLocationExtras"))
     sc_cpp = fwb / "core/jni/android_os_SystemClock.cpp"
     if sc_cpp.is_file():
         res.append(audit_marker(sc_cpp, "framework.SystemClock.jni", "(void*) android_os_SystemClock_elapsedRealtimeNanos"))
+    sp_jni = fwb / "core/jni/android_os_SystemProperties.cpp"
+    if sp_jni.is_file():
+        res.append(audit_marker(sp_jni, "framework.SystemProperties.jni.stealth_kernel_conf", "SystemProperties_read_stealth_kernel_conf"))
     alm = fwb / "apex/jobscheduler/framework/java/android/app/AlarmManager.java"
     if not alm.is_file():
         alm = fwb / "core/java/android/app/AlarmManager.java"

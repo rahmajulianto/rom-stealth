@@ -1,5 +1,5 @@
 diff --git a/init/property_service.cpp b/init/property_service.cpp
-index 20685ea..4c2fc16 100644
+index 20685ea..94a72d0 100644
 --- a/init/property_service.cpp
 +++ b/init/property_service.cpp
 @@ -805,7 +805,6 @@ static const char *snet_prop_key[] = {
@@ -10,7 +10,7 @@ index 20685ea..4c2fc16 100644
  	NULL
  };
  
-@@ -823,16 +822,18 @@ static const char *snet_prop_value[] = {
+@@ -823,16 +822,34 @@ static const char *snet_prop_value[] = {
  	"release-keys",
  	"release-keys",
  	"release-keys",
@@ -29,6 +29,22 @@ index 20685ea..4c2fc16 100644
 +		if (android::base::GetProperty(snet_prop_key[i], "") != snet_prop_value[i]) {
 +			property_set(snet_prop_key[i], snet_prop_value[i]);
 +		}
++	}
++
++	// Unified bootloader guard: avoid ro.bootloader=unknown on devices omitting androidboot.bootloader
++	std::string cur_bl = android::base::GetProperty("ro.bootloader", "");
++	if (cur_bl.empty() || cur_bl == "unknown") {
++		std::string dev = android::base::GetProperty("ro.product.device", "");
++		std::string bid = android::base::GetProperty("ro.build.id", "");
++		std::string derived = (!dev.empty() && !bid.empty()) ? (dev + "-" + bid) : "release-boot";
++		property_set("ro.bootloader", derived.c_str());
++		property_set("ro.boot.bootloader", derived.c_str());
++	}
++
++	// Ensure ro.boot.vbmeta.digest is set in exported2_default_prop (matches shipped vbmeta.img SHA-256)
++	if (android::base::GetProperty("ro.boot.vbmeta.digest", "").empty()) {
++		property_set("ro.boot.vbmeta.digest",
++			"c412d89760b6842ba50a776cfa29518fb59c47b7062c74e978b6765481f717d0");
  	}
  }
  

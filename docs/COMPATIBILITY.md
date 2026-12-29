@@ -25,7 +25,7 @@ Core support in `kernel/common/mm/rom_stealth_prop.c` already compiles condition
 | `statfs` / `statfs64` path block & storage scaling | `fs/statfs.c` | Auto (`user_statfs` / `SYSCALL_DEFINE2(statfs)`) | Auto (`user_statfs`) | Auto (`user_statfs`) | Auto (`user_statfs`) | Blocks stealth paths AND calls `rom_stealth_adjust_statfs()` (`div64_u64` ARM32/ARM64-safe capacity + `f_fsid` per-UID isolation) |
 | `/proc/<pid>/maps` VMA filter | `fs/proc/task_mmu.c` | Auto (`show_map_vma`) | Auto (`show_map_vma`) | Auto (`show_map_vma`) | Auto (`file_inode(vma->vm_file)` & `file_inode(file)`) | Hides `frida`, `lsposed`, `magisk`, `stealth_prop`, `android_prop_compat`, and `/data/adb` mappings for `uid >= 10000` |
 | `/proc/<pid>/map_files` filter | `fs/proc/base.c` | Auto (`proc_map_files_lookup`) | Auto (`proc_map_files_lookup`) | Auto (`proc_map_files_lookup`) | On 6.1+, `mm->mmap` linked list was replaced by Maple Tree (`VMA_ITERATOR`); port `proc_map_files_readdir` using `for_each_vma` | Reference diff: `kernel/patches/reference-4.4-sdm660/fs_proc_base.c.patch` |
-| `TracerPid` zeroing | `fs/proc/array.c` | Auto (`task_state`) | Auto (`seq_put_decimal_ull`) | Auto (`seq_put_decimal_ull`) | Auto (`seq_put_decimal_ull`) | Only masks for `uid >= 10000` |
+| `TracerPid` preservation | `fs/proc/array.c` | Auto (revert to stock `tpid`) | Auto | Auto | Auto | **v39.2+**: keeps stock `TracerPid` so Promon SHIELD / DexGuard self-ptrace canaries (BRImo, Livin') pass without divide-by-zero crashes |
 | Per-UID uptime offset | `fs/proc/uptime.c` | Auto (`get_monotonic_boottime`) | Auto (`ktime_get_boottime_ts64`) | Auto (`ktime_get_boottime_ts64`) | Auto (`ktime_get_boottime_ts64`) | Adds configured per-UID offset to `uptime.tv_sec` |
 | `@jdwp-control` abstract socket | `net/unix/af_unix.c` | Auto (`unix_find_other`) | Auto (`unix_find_other`) | Auto (`unix_find_other`) | Auto (`unix_find_abstract` on 5.18+/6.1+) | Returns `-ECONNREFUSED` for `uid >= 10000` |
 | `prctl(0x53544C50U..52U)` bridge & `newuname` | `kernel/sys.c` | Auto | Auto | Auto | Auto (dynamic `rom_stealth_sanitize_uts_*`) | `0x53544C50U` (UID sync, root/system), `0x53544C51U` (sprop path), `0x53544C52U` (uptime offset); `getpriority(PRIO_USER)` enforces `strict_al` & `hide_al` |
@@ -45,7 +45,7 @@ On GKI kernels (`android12-5.10`, `android13-5.15`, `android14-6.1`), inline hoo
 
 | Component | Android 10 (API 29) | Android 11 (API 30) | Android 12 / 12L (API 31-32) | Android 13 (API 33) | Android 14+ (API 34+) |
 | --- | --- | --- | --- | --- | --- |
-| Bionic `system_properties.cpp` | Verified (`com.android.runtime.release` APEX; zero-trampoline 32/64-bit per-profile + cross-OEM) | Auto (rebuild `com.android.runtime` / Bionic) | Auto (`ReadMutablePropertyValue` + `ReadCallback` A12+ variants) | Auto | Auto |
+| Bionic `system_property_api.cpp` + `prop_area.cpp` | Verified (`v39.3` clean zero-inline-hook `__bionic_set_process_prop_overrides` + caller-aware `ro.board.platform` via `AsIsGraphicsHalCaller` + `MAP_FIXED` remap + `CachedProperty` uid guard; see `userspace/patches/reference-aosp10/bionic_v39_3_clean.patch`) | Auto / port `bionic_v39_3_clean.patch` | Auto / port | Auto / port | Auto / port |
 | Init `property_service.cpp` | Verified (`workaround_snet_properties` serial-safe) | Auto / Skipped if stock init | Auto / Skipped if stock init | Auto / Skipped if stock init | Auto / Skipped if stock init |
 | ServiceManager | Verified (`service_manager.c`, C) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) | Auto (`ServiceManager.cpp`, C++) |
 | `RomStealth.java` & `StealthProfileHook.java` | Verified | Compatible | Compatible (check `Build` reflection fields if hidden-API restrictions change) | Compatible | Compatible |
@@ -57,7 +57,7 @@ On GKI kernels (`android12-5.10`, `android13-5.15`, `android14-6.1`), inline hoo
 | Legacy GMS Key Attestation Unblock (`patch_framework.py`) | Auto-cleans hardcoded `-100` (`KM_ERROR_UNIMPLEMENTED`) SafetyNet blocks in `KeyStore.java` & `system/security/keystore/` | Auto-cleans when present | N/A (Keystore2) | N/A (Keystore2) | N/A (Keystore2) |
 | `MediaDrm.java` + `android_media_MediaDrm.cpp` | Verified (`v28`, 32/64-bit `libmedia_jni.so`) | Auto (verify JNI method table) | Auto | Auto | Auto |
 | `ApplicationPackageManager.java` | Verified (`getPackageInfoAsUser`) | Auto | Auto | Auto (`PackageInfoFlags` overload + reflection `SigningDetails`) | Auto (`PackageInfoFlags` overload) |
-| `Location.java` + `LocationManagerService` / `MockLocationProvider` + `AppOpsService` | Auto (`isFromMockProvider`, `setTestProviderLocation`, GPS `ProviderProperties`, `OP_MOCK_LOCATION`) | Auto | Auto (`isMock`, `MockLocationProvider`) | Auto (`isMock`, `MockLocationProvider`, `isOpRestrictedLocked`) | Auto |
+| `Location.java` + `LocationManagerService` / `MockLocationProvider` + `GnssLocationProvider` + `WifiScanner` + `TelephonyRegistry` + `AppOpsService` | Verified (`v39.3` zero-real-location-leak: passive GMS FLP mock override, `isFromMockProvider` exposed only to `system_server`/GMS FLP and stripped for all user apps, raw GNSS/NMEA/SvStatus/Measurements/Navigation/Batch suppressed, Wi-Fi/Cell geolocation scans blocked while keeping Settings Wi-Fi UI working) | Auto | Auto (`isMock`, `MockLocationProvider`) | Auto (`isMock`, `MockLocationProvider`, `isOpRestrictedLocked`) | Auto |
 | `SettingsProvider.java` (live SSAID + Hide Dev/Mock) | Verified | Auto | Auto | Auto | Auto |
 | Package visibility filtering | Verified (`PackageManagerService.filterAppAccessLPr`) | Auto | Auto | Auto (`ComputerEngine.shouldFilterApplicationInternal()` + dynamic `ACCESS_MOCK_LOCATION` hiding) | Auto (`ComputerEngine.shouldFilterApplicationInternal()`) |
 | Rootless SELinux Policy (`sepolicy/private/sys_cfg_sync.te`) | Auto (`BOARD_PLAT_PRIVATE_SEPOLICY_DIRS`) | Auto (`SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS`) | Auto | Auto | Auto |
@@ -69,8 +69,11 @@ On GKI kernels (`android12-5.10`, `android13-5.15`, `android14-6.1`), inline hoo
 
 ## Porting Workflow for a New ROM or Kernel
 
+For the complete end-to-end walkthrough for another phone/ROM (including Non-GKI `4.4`-`5.4` with `JackA1ltman/NonGKI_Kernel_Build_2nd` SUSFS `v2.4.0` + BakaSU, GKI `5.10`-`6.12`, clean Bionic `v39.3`, Native HMA, Native AlwaysStrong, Zero-Real-Location-Leak, and Device/Vendor tree wiring), see **[docs/PORTING_OTHER_ROM.md](PORTING_OTHER_ROM.md)**.
+
+Quick summary:
 1. Run `python3 stealthctl.py probe <aosp_root> --kernel-dir <kernel_dir>` to inspect exact target layout and detect `ro.build.selinux=1` leaks.
 2. Run `python3 stealthctl.py apply <aosp_root> --profile full --dry-run` to see which hooks match automatically (`DRY_RUN`) and which report `NEEDS_PORT`.
-3. Apply the auto-matched modules first with `python3 stealthctl.py apply <aosp_root> --profile full`.
+3. Apply the auto-matched modules first with `python3 stealthctl.py apply <aosp_root> --profile full` and port `userspace/patches/reference-aosp10/bionic_v39_3_clean.patch` into `bionic/libc/`.
 4. For every `[NEEDS_PORT]` item, open the printed reference diff under `kernel/patches/reference-4.4-sdm660/` or `userspace/patches/reference-aosp10/`, port the minimal hook to the target file, and add the new anchor tuple to the corresponding patcher script so future runs remain automatic.
-5. Run `python3 stealthctl.py audit <aosp_root>` until all checks report `OK`, build the ROM, then run `verify-device` and `parse-duck` against the live device.
+5. Run `python3 stealthctl.py audit <aosp_root>` until all checks report `OK`, build the ROM, then run `verify-device` and the 6-point live verification checklist against the live device.

@@ -69,8 +69,25 @@ public final class StealthProfileHook {
     private static final int BINDER_TYPE_REFERRER = 2;
     private static final int SAFE_PARCEL_OBJECT_MAGIC = 0x4F45;
 
-    private static native int nativeApplyConfig(String confPath);
-    private static native String nativeReadKernelConf();
+    private static void pushNativePropsFromMap() {
+        String[] kArr;
+        String[] vArr;
+        synchronized (sProps) {
+            int n = sProps.size();
+            if (n == 0) return;
+            kArr = new String[n];
+            vArr = new String[n];
+            int idx = 0;
+            for (Map.Entry<String, String> e : sProps.entrySet()) {
+                kArr[idx] = e.getKey();
+                vArr[idx] = e.getValue();
+                idx++;
+            }
+        }
+        try {
+            android.os.SystemProperties.setProcessNativeProps(kArr, vArr);
+        } catch (Throwable ignored) {}
+    }
 
     private StealthProfileHook() {}
 
@@ -338,8 +355,124 @@ public final class StealthProfileHook {
         return orig;
     }
 
+    private static volatile long sGlobalHideMockTs = 0L;
+    private static volatile boolean sGlobalHideMockCache = true;
+    private static volatile long sStealthMockActiveTs = 0L;
+    private static volatile boolean sStealthMockActiveCache = false;
+
+    private static String getEffectivePackageName() {
+        if (!TextUtils.isEmpty(sActivePkg)) {
+            return sActivePkg;
+        }
+        try {
+            return ActivityThread.currentPackageName();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isGlobalHideMockEnabled() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (sGlobalHideMockTs != 0L && (now - sGlobalHideMockTs) < 5000L) {
+            return sGlobalHideMockCache;
+        }
+        boolean val = true;
+        try {
+            Application app = ActivityThread.currentApplication();
+            if (app != null && app.getContentResolver() != null) {
+                val = android.provider.Settings.Secure.getInt(
+                        app.getContentResolver(), "rom_stealth_hide_mock_location", 1) != 0;
+                sGlobalHideMockCache = val;
+                sGlobalHideMockTs = now;
+            }
+        } catch (Throwable ignored) {}
+        return val;
+    }
+
+    public static boolean isStealthMockLocationActive() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (sStealthMockActiveTs != 0L && (now - sStealthMockActiveTs) < 1000L) {
+            return sStealthMockActiveCache;
+        }
+        boolean active = false;
+        try {
+            Application app = ActivityThread.currentApplication();
+            if (app != null && app.getContentResolver() != null) {
+                active = android.provider.Settings.Global.getInt(
+                        app.getContentResolver(), "rom_stealth_loc_active", 0) == 1;
+                sStealthMockActiveCache = active;
+                sStealthMockActiveTs = now;
+            }
+        } catch (Throwable ignored) {}
+        return active;
+    }
+
+    /**
+     * Expose real HAS_MOCK_PROVIDER_MASK ONLY to system_server and GMS FLP (non-unstable),
+     * so GMS FusedLocationProvider enters mock-override mode while all user apps see false.
+     */
+    public static boolean shouldExposeMockFlagToCaller() {
+        if (!isUserAppProcess()) {
+            String pkg = getEffectivePackageName();
+            return pkg == null || "android".equals(pkg);
+        }
+        String pkg = getEffectivePackageName();
+        if ("com.google.android.gms".equals(pkg)) {
+            String proc = null;
+            try {
+                proc = ActivityThread.currentProcessName();
+            } catch (Throwable ignored) {}
+            return !"com.google.android.gms.unstable".equals(proc);
+        }
+        return false;
+    }
+
+    public static boolean shouldStripMockFlagsInApp() {
+        if (shouldExposeMockFlagToCaller() || !isUserAppProcess()) {
+            return false;
+        }
+        if (sEnrolled) {
+            return sHideMock;
+        }
+        return isGlobalHideMockEnabled();
+    }
+
     public static boolean shouldIsolateScans() {
         return sEnrolled && isUserAppProcess();
+    }
+
+    /**
+     * Block real Wi-Fi / Cell tower geolocation scans for enrolled apps ALWAYS, and for ALL apps,
+     * GMS NLP, and Qualcomm IZat whenever StealthLocation mock is active (keeps Settings/SystemUI/Phone/SystemServer working).
+     */
+    public static boolean shouldIsolateLocationScans() {
+        return shouldIsolateLocationScans(null);
+    }
+
+    public static boolean shouldIsolateLocationScans(String opPkg) {
+        if (shouldIsolateScans()) {
+            return true;
+        }
+        if (!isStealthMockLocationActive()) {
+            return false;
+        }
+        String pkg = !TextUtils.isEmpty(opPkg) ? opPkg : getEffectivePackageName();
+        String proc = null;
+        try {
+            proc = ActivityThread.currentProcessName();
+        } catch (Throwable ignored) {}
+        if (!isUserAppProcess()) {
+            // Core system UIDs (< 10000): keep system_server (ScanRequestProxy), Settings Wi-Fi UI,
+            // and telephony working normally; ONLY isolate Qualcomm IZat (com.qualcomm.location).
+            return "com.qualcomm.location".equals(pkg)
+                    || "com.qualcomm.location".equals(proc);
+        }
+        if ("com.android.systemui".equals(pkg)
+                || "com.android.settings".equals(pkg)
+                || "com.nusantara.stealthlocation".equals(pkg)) {
+            return false;
+        }
+        return true;
     }
 
     public static boolean shouldForceDeviceSecure() {
@@ -355,7 +488,7 @@ public final class StealthProfileHook {
     }
 
     public static android.os.Bundle sanitizeLocationExtras(android.os.Bundle extras) {
-        if (!shouldHideMockLocation() || extras == null || extras.isEmpty()) {
+        if (!shouldStripMockFlagsInApp() || extras == null || extras.isEmpty()) {
             return extras;
         }
         if (!extras.containsKey("mockLocation") && !extras.containsKey("isMock")
@@ -738,8 +871,12 @@ public final class StealthProfileHook {
             return "0";
         }
         if ("ro.debuggable".equals(key) || "service.adb.root".equals(key) ||
-            "ro.allow.mock.location".equals(key) || "ro.kernel.qemu".equals(key)) {
+            "ro.allow.mock.location".equals(key) || "ro.kernel.qemu".equals(key) ||
+            "sys.oem_unlock_allowed".equals(key) || "ro.oem_unlock_supported".equals(key)) {
             return "0";
+        }
+        if ("ro.crypto.state".equals(key)) {
+            return "encrypted";
         }
         if ("ro.secure".equals(key) || "ro.build.selinux".equals(key) ||
             "ro.boot.flash.locked".equals(key)) {
@@ -1483,8 +1620,7 @@ public final class StealthProfileHook {
             if (Process.isIsolated()) {
                 String kconf = null;
                 try {
-                    System.loadLibrary("android_prop_compat");
-                    kconf = nativeReadKernelConf();
+                    kconf = android.os.SystemProperties.readStealthKernelConf();
                 } catch (Throwable ignored) {}
                 if (!TextUtils.isEmpty(kconf)) {
                     for (String line : kconf.split("\n")) {
@@ -1578,16 +1714,50 @@ public final class StealthProfileHook {
                 ? cfgModel
                 : (!TextUtils.isEmpty(Build.MODEL) ? Build.MODEL : "Android");
 
-        if (sStock) {
-            writeOemOtaCertsZip(confPath);
-            return;
+        final boolean deepNative = !"0".equals(map.get("DEEP_NATIVE"));
+        String socSerialCfg = map.get("SOC_SERIAL");
+        String cpuidHex = null;
+        if (!TextUtils.isEmpty(socSerialCfg)) {
+            cpuidHex = socSerialCfg.startsWith("0x") || socSerialCfg.startsWith("0X")
+                    ? socSerialCfg.toLowerCase(java.util.Locale.US)
+                    : ("0x" + socSerialCfg.toLowerCase(java.util.Locale.US));
         }
 
-        if (!"0".equals(map.get("DEEP_NATIVE"))) {
-            try {
-                System.loadLibrary("android_prop_compat");
-                nativeApplyConfig(confPath);
-            } catch (Throwable ignored) {}
+        if (sStock) {
+            synchronized (sProps) {
+                if (!TextUtils.isEmpty(serialCfg)) {
+                    putProp("ro.serialno", serialCfg);
+                    putProp("ro.boot.serialno", serialCfg);
+                }
+                if (!TextUtils.isEmpty(cpuidHex)) {
+                    putProp("ro.boot.cpuid", cpuidHex);
+                }
+                if (!TextUtils.isEmpty(sImei0)) {
+                    putProp("ro.ril.miui.imei0", sImei0);
+                }
+                if (!TextUtils.isEmpty(sImei1)) {
+                    putProp("ro.ril.miui.imei1", sImei1);
+                }
+                putProp("ro.boot.bootreason", "cold");
+                if (!TextUtils.isEmpty(Build.VERSION.INCREMENTAL)) {
+                    putProp("ro.system.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.vendor.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.odm.build.version.incremental", Build.VERSION.INCREMENTAL);
+                    putProp("ro.bootimage.build.version.incremental", Build.VERSION.INCREMENTAL);
+                }
+                if (!TextUtils.isEmpty(Build.ID)) {
+                    putProp("ro.system.build.id", Build.ID);
+                    putProp("ro.odm.build.id", Build.ID);
+                    putProp("ro.bootimage.build.id", Build.ID);
+                }
+            }
+            if (deepNative) {
+                pushNativePropsFromMap();
+            }
+            if (!fromKernelPrctl) {
+                writeOemOtaCertsZip(confPath);
+            }
+            return;
         }
 
         String brand = map.get("BRAND");
@@ -1749,16 +1919,21 @@ public final class StealthProfileHook {
                         putProp("ro.build.version.release", rel);
                         putProp("ro.system.build.version.release", rel);
                         putProp("ro.vendor.build.version.release", rel);
+                        putProp("ro.odm.build.version.release", rel);
                         putProp("ro.product.build.version.release", rel);
                         putProp("ro.build.id", bid);
                         putProp("ro.build.display.id", bid);
                         putProp("ro.system.build.id", bid);
                         putProp("ro.vendor.build.id", bid);
+                        putProp("ro.odm.build.id", bid);
                         putProp("ro.product.build.id", bid);
+                        putProp("ro.bootimage.build.id", bid);
                         putProp("ro.build.version.incremental", inc);
                         putProp("ro.system.build.version.incremental", inc);
                         putProp("ro.vendor.build.version.incremental", inc);
+                        putProp("ro.odm.build.version.incremental", inc);
                         putProp("ro.product.build.version.incremental", inc);
+                        putProp("ro.bootimage.build.version.incremental", inc);
                     }
                     String tail = fp.substring(c2 + 1);
                     String btype = "user";
@@ -1815,6 +1990,14 @@ public final class StealthProfileHook {
                     putProp("ro.vendor.build.security_patch", secPatch);
                 }
             }
+            if (!TextUtils.isEmpty(cpuidHex)) {
+                putProp("ro.boot.cpuid", cpuidHex);
+            }
+            if ("xiaomi".equals(bLow) || "redmi".equals(bLow) || "poco".equals(bLow)) {
+                if (!TextUtils.isEmpty(sImei0)) putProp("ro.ril.miui.imei0", sImei0);
+                if (!TextUtils.isEmpty(sImei1)) putProp("ro.ril.miui.imei1", sImei1);
+            }
+            putProp("ro.boot.bootreason", "cold");
             putProp("ro.crypto.state", "encrypted");
             putProp("ro.oem_unlock_supported", "0");
             putProp("sys.oem_unlock_allowed", "0");
@@ -1826,7 +2009,12 @@ public final class StealthProfileHook {
             setBuildField(Build.class, "TYPE", "user");
             setBuildField(Build.class, "TAGS", "release-keys");
         }
-        writeFallbackSpoofBuildProp(confPath);
-        writeOemOtaCertsZip(confPath);
+        if (deepNative) {
+            pushNativePropsFromMap();
+        }
+        if (!fromKernelPrctl) {
+            writeFallbackSpoofBuildProp(confPath);
+            writeOemOtaCertsZip(confPath);
+        }
     }
 }

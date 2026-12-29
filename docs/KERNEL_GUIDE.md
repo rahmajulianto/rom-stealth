@@ -4,6 +4,10 @@ Panduan ini menjelaskan langkah demi langkah cara menerapkan lapisan kernel **RO
 
 ---
 
+> **Butuh panduan lengkap end-to-end (Kernel + `NonGKI_Kernel_Build_2nd` SUSFS + Bionic v39.3 + Native HMA + AlwaysStrong + Zero-Real-Location-Leak + Device/Vendor) untuk porting ke ROM HP lain?** Baca **[docs/PORTING_OTHER_ROM.md](PORTING_OTHER_ROM.md)**.
+
+---
+
 ## 1. Prasyarat
 
 1. **Source tree kernel Android** (bisa berdiri sendiri atau di dalam tree AOSP, misalnya `kernel/xiaomi/sdm660`).
@@ -89,7 +93,7 @@ Jika target kernel Anda berasal dari branch yang lebih baru (misalnya `5.10`, `5
 | 7 | Readdir filter | `fs/readdir.c` | `filldir`, `filldir64` | Menyembunyikan `stealth_uid_map` dan `su` dari `getdents`/`getdents64` |
 | 8 | Maps & Map-files filter | `fs/proc/task_mmu.c`, `fs/proc/base.c` | `show_map_vma`, `proc_map_files_lookup` | Menyembunyikan mapping `frida`, `lsposed`, `magisk`, `stealth_prop`, dan `/data/adb` |
 | 9 | Uptime & `btime` offset | `fs/proc/uptime.c`, `fs/proc/stat.c` | `uptime_proc_show`, `show_stat` | Offset `uptime` dan `btime` per-UID (`u64` offset) |
-| 10 | `TracerPid` masking | `fs/proc/array.c` | `task_state` | Mengembalikan `TracerPid: 0` untuk `uid >= 10000` |
+| 10 | `TracerPid` (stock) | `fs/proc/array.c` | `task_state` | **Pertahankan `TracerPid` stock (v39.2+)**: memaksa `TracerPid: 0` merusak self-ptrace canary Promon SHIELD / DexGuard (BRImo & Livin' crash `divide by zero`) |
 | 11 | `/proc/version` & `uname` | `fs/proc/version.c`, `kernel/sys.c` | `version_proc_show`, `SYSCALL_DEFINE1(newuname)` | Membersihkan host/user/compiler custom untuk `uid >= 10000` |
 | 12 | `prctl` & `getpriority` | `kernel/sys.c` | `SYSCALL_DEFINE5(prctl)`, `SYSCALL_DEFINE2(getpriority)` | Bridge `prctl(0x53544C50U)` (hanya `uid 0/1000`) dan filter UID side-channel `PRIO_USER` |
 | 13 | `@jdwp-control` socket | `net/unix/af_unix.c` | `unix_find_other` | Mengembalikan `-ECONNREFUSED` untuk abstract socket `@jdwp-control` pada `uid >= 10000` |
