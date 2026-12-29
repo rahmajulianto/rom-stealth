@@ -208,6 +208,21 @@ public final class RomStealth {
         return false;
     }
 
+    private static final Set<String> ALWAYS_HIDDEN_ROM_PACKAGES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    BAKASU_MANAGER_PKG,
+                    "org.bakasu.bakasu",
+                    "org.omnirom.omnistyle",
+                    "org.lineageos.settings.doze",
+                    "com.android.theme.nadclear.system",
+                    "com.android.theme.nadclear.systemui"
+            ))
+    );
+
+    public static boolean isAlwaysHiddenRomPackage(String pkg) {
+        return pkg != null && ALWAYS_HIDDEN_ROM_PACKAGES.contains(pkg);
+    }
+
     public static boolean isDefaultHiddenPackage(String pkg) {
         return pkg != null && DEFAULT_HIDDEN_PACKAGES.contains(pkg);
     }

@@ -506,7 +506,8 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
         /* rom_stealth_pms_filter_app */
         // ROM Stealth: hide root/stealth packages and third-party ACCESS_MOCK_LOCATION apps
         if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID) {
-            if (android.os.RomStealth.BAKASU_MANAGER_PKG.equals(ps.name)) {
+            if (android.os.RomStealth.BAKASU_MANAGER_PKG.equals(ps.name)
+                    || android.os.RomStealth.isAlwaysHiddenRomPackage(ps.name)) {
                 return true;
             }
             if ((android.os.RomStealth.isDefaultHiddenPackage(ps.name)

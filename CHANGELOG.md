@@ -2,6 +2,17 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
+## [v39.2] - 2026-12-29 (Duck Detector 0/0, Promon/DexGuard Banking Fix, Zero-Hole prop_area Trie & Clean Maps)
+
+### Fixed
+- **Promon SHIELD / DexGuard Self-Ptrace Compatibility (`fs/proc/array.c`, `kernel_patcher.py`)**: Menghapus spoof paksa `TracerPid: 0` untuk `uid >= 10000` yang mematahkan self-ptrace canary (`PTRACE_ATTACH` + baca `/proc/self/status`) dan memicu `ArithmeticException: divide by zero` pada BRImo (`id.co.bri.brimo`) dan Livin' by Mandiri (`id.bmri.livin`).
+- **Zero-Hole `prop_area` Trie Rebuild (`kernel/common/mm/rom_stealth_prop.c`)**: Mengganti penghapusan node trie berlubang (`bt->prop = 0`) dengan rekonstruksi kontigu `rs_rebuild_prop_area_trie()` + spoof universal properti `ro.crypto.state=encrypted`, `sys.oem_unlock_allowed=0`, `ro.oem_unlock_supported=0`, USB/ADB untuk `appid >= 10000`, serta `/proc/stealth_uid_map` mode `0660` (`0:1000`).
+- **Clean `/proc/self/maps` untuk Shmem Prop Shadow (`fs/proc/task_mmu.c`, `rom_stealth_prop.c`)**: Menampilkan mapping shmem properti ter-wrap sebagai `/dev/__properties__/u:object_r:*` dengan `s_dev` asli (`g_rs_props_dev`) sehingga tidak bocor teks `(deleted)` ke `getMemoryModules` / detector.
+- **Default OEM Marker Xiaomi & `do_sys_open()` Fallback (`rom_stealth_prop.c`, `fs/open.c`)**: UID tanpa StealthProfile dan proses `isolatedProcess` (`u0ai*`) kini otomatis memakai marker OEM host (`xiaomi`) dan mendukung `open()` read-only dengan minimal valid ZIP EOCD untuk `.jar`.
+- **Mount Filter Peer-Group Safe (`fs/proc_namespace.c`, `kernel_patcher.py`)**: Tidak lagi menyembunyikan mount `usb-ffs` / `/adb` agar tidak menimbulkan `NativeTest peer group gap` (`shared:24`) di Duck Detector.
+- **Bionic In-Place `MAP_FIXED` Prop Area Remap (`userspace/patches/reference-aosp10/bionic_system_properties.patch`)**: Menjaga `libc.so` bersih dari string hook global sekaligus mencegah `SIGSEGV` pada `CachedProperty` (`tzset_unlocked`) saat remap post-fork.
+- **Custom ROM Package Hiding (`RomStealth.java`, `patch_services.py`)**: Menambahkan `ALWAYS_HIDDEN_ROM_PACKAGES` (`org.omnirom.omnistyle`, `com.resukisu.resukisu`, `org.bakasu.bakasu`, `org.lineageos.settings.doze`, tema `nadclear`) agar tersembunyi dari seluruh aplikasi pihak ketiga.
+
 ## [v39.1] - 2026-12-28 (7-App RE Audit: Full isolatedProcess Identity, /proc/net/tcp, VPN & OEM/Settings Hardening)
 
 ### Added

@@ -738,8 +738,12 @@ public final class StealthProfileHook {
             return "0";
         }
         if ("ro.debuggable".equals(key) || "service.adb.root".equals(key) ||
-            "ro.allow.mock.location".equals(key) || "ro.kernel.qemu".equals(key)) {
+            "ro.allow.mock.location".equals(key) || "ro.kernel.qemu".equals(key) ||
+            "sys.oem_unlock_allowed".equals(key) || "ro.oem_unlock_supported".equals(key)) {
             return "0";
+        }
+        if ("ro.crypto.state".equals(key)) {
+            return "encrypted";
         }
         if ("ro.secure".equals(key) || "ro.build.selinux".equals(key) ||
             "ro.boot.flash.locked".equals(key)) {
