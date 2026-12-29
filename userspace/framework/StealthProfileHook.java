@@ -355,8 +355,124 @@ public final class StealthProfileHook {
         return orig;
     }
 
+    private static volatile long sGlobalHideMockTs = 0L;
+    private static volatile boolean sGlobalHideMockCache = true;
+    private static volatile long sStealthMockActiveTs = 0L;
+    private static volatile boolean sStealthMockActiveCache = false;
+
+    private static String getEffectivePackageName() {
+        if (!TextUtils.isEmpty(sActivePkg)) {
+            return sActivePkg;
+        }
+        try {
+            return ActivityThread.currentPackageName();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isGlobalHideMockEnabled() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (sGlobalHideMockTs != 0L && (now - sGlobalHideMockTs) < 5000L) {
+            return sGlobalHideMockCache;
+        }
+        boolean val = true;
+        try {
+            Application app = ActivityThread.currentApplication();
+            if (app != null && app.getContentResolver() != null) {
+                val = android.provider.Settings.Secure.getInt(
+                        app.getContentResolver(), "rom_stealth_hide_mock_location", 1) != 0;
+                sGlobalHideMockCache = val;
+                sGlobalHideMockTs = now;
+            }
+        } catch (Throwable ignored) {}
+        return val;
+    }
+
+    public static boolean isStealthMockLocationActive() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (sStealthMockActiveTs != 0L && (now - sStealthMockActiveTs) < 1000L) {
+            return sStealthMockActiveCache;
+        }
+        boolean active = false;
+        try {
+            Application app = ActivityThread.currentApplication();
+            if (app != null && app.getContentResolver() != null) {
+                active = android.provider.Settings.Global.getInt(
+                        app.getContentResolver(), "rom_stealth_loc_active", 0) == 1;
+                sStealthMockActiveCache = active;
+                sStealthMockActiveTs = now;
+            }
+        } catch (Throwable ignored) {}
+        return active;
+    }
+
+    /**
+     * Expose real HAS_MOCK_PROVIDER_MASK ONLY to system_server and GMS FLP (non-unstable),
+     * so GMS FusedLocationProvider enters mock-override mode while all user apps see false.
+     */
+    public static boolean shouldExposeMockFlagToCaller() {
+        if (!isUserAppProcess()) {
+            String pkg = getEffectivePackageName();
+            return pkg == null || "android".equals(pkg);
+        }
+        String pkg = getEffectivePackageName();
+        if ("com.google.android.gms".equals(pkg)) {
+            String proc = null;
+            try {
+                proc = ActivityThread.currentProcessName();
+            } catch (Throwable ignored) {}
+            return !"com.google.android.gms.unstable".equals(proc);
+        }
+        return false;
+    }
+
+    public static boolean shouldStripMockFlagsInApp() {
+        if (shouldExposeMockFlagToCaller() || !isUserAppProcess()) {
+            return false;
+        }
+        if (sEnrolled) {
+            return sHideMock;
+        }
+        return isGlobalHideMockEnabled();
+    }
+
     public static boolean shouldIsolateScans() {
         return sEnrolled && isUserAppProcess();
+    }
+
+    /**
+     * Block real Wi-Fi / Cell tower geolocation scans for enrolled apps ALWAYS, and for ALL apps,
+     * GMS NLP, and Qualcomm IZat whenever StealthLocation mock is active (keeps Settings/SystemUI/Phone/SystemServer working).
+     */
+    public static boolean shouldIsolateLocationScans() {
+        return shouldIsolateLocationScans(null);
+    }
+
+    public static boolean shouldIsolateLocationScans(String opPkg) {
+        if (shouldIsolateScans()) {
+            return true;
+        }
+        if (!isStealthMockLocationActive()) {
+            return false;
+        }
+        String pkg = !TextUtils.isEmpty(opPkg) ? opPkg : getEffectivePackageName();
+        String proc = null;
+        try {
+            proc = ActivityThread.currentProcessName();
+        } catch (Throwable ignored) {}
+        if (!isUserAppProcess()) {
+            // Core system UIDs (< 10000): keep system_server (ScanRequestProxy), Settings Wi-Fi UI,
+            // and telephony working normally; ONLY isolate Qualcomm IZat (com.qualcomm.location).
+            return "com.qualcomm.location".equals(pkg)
+                    || "com.qualcomm.location".equals(proc);
+        }
+        if ("com.android.systemui".equals(pkg)
+                || "com.android.settings".equals(pkg)
+                || "com.nusantara.stealthlocation".equals(pkg)) {
+            return false;
+        }
+        return true;
     }
 
     public static boolean shouldForceDeviceSecure() {
@@ -372,7 +488,7 @@ public final class StealthProfileHook {
     }
 
     public static android.os.Bundle sanitizeLocationExtras(android.os.Bundle extras) {
-        if (!shouldHideMockLocation() || extras == null || extras.isEmpty()) {
+        if (!shouldStripMockFlagsInApp() || extras == null || extras.isEmpty()) {
             return extras;
         }
         if (!extras.containsKey("mockLocation") && !extras.containsKey("isMock")

@@ -1986,6 +1986,18 @@ class RomStealthTests(unittest.TestCase):
             f_aud = {r.component: r.status for r in audit_framework(env)}
             self.assertEqual(f_aud["framework.SystemProperties.jni.stealth_kernel_conf"], "OK")
 
+    def test_v39_3_zero_real_location_leak_helpers(self) -> None:
+        hook_src = (REPO_ROOT / "userspace/framework/StealthProfileHook.java").read_text(encoding="utf-8")
+        self.assertIn("public static boolean shouldExposeMockFlagToCaller()", hook_src)
+        self.assertIn('"com.google.android.gms.unstable".equals(proc)', hook_src)
+        self.assertIn("public static boolean shouldStripMockFlagsInApp()", hook_src)
+        self.assertIn("public static boolean isStealthMockLocationActive()", hook_src)
+        self.assertIn('"rom_stealth_loc_active"', hook_src)
+        self.assertIn("public static boolean shouldIsolateLocationScans(String opPkg)", hook_src)
+        self.assertIn('"com.qualcomm.location".equals(pkg)', hook_src)
+        self.assertIn("if (!isUserAppProcess())", hook_src)
+        self.assertIn('"com.android.systemui".equals(pkg)', hook_src)
+
 
 if __name__ == "__main__":
     unittest.main()
