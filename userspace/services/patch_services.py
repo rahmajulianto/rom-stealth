@@ -1122,6 +1122,199 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
             dry_run=dry_run,
         ))
 
+    # 9. GnssLocationProvider.java: suppress real GNSS/NMEA/SvStatus/Measurements/Navigation/Batch while StealthLocation mock is active
+    glp = fwb / "services/core/java/com/android/server/location/GnssLocationProvider.java"
+    if not glp.is_file():
+        glp = fwb / "services/core/java/com/android/server/location/gnss/GnssLocationProvider.java"
+    if glp.is_file():
+        glp_txt = glp.read_text(encoding="utf-8", errors="ignore")
+        if "private void handleReportLocation(boolean hasLatLong, Location location) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportLocation",
+                "/* rom_stealth_gnss_loc */",
+                [
+                    (
+                        "aosp10..11-handleReportLocation",
+                        "    private void handleReportLocation(boolean hasLatLong, Location location) {\n        if (location.hasSpeed()) {",
+                        "    private void handleReportLocation(boolean hasLatLong, Location location) {\n        /* rom_stealth_gnss_loc */\n        if (com.android.server.LocationManagerService.isStealthMockActiveInternal()) {\n            return;\n        }\n        if (location.hasSpeed()) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "private void handleReportSvStatus(SvStatusInfo info) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportSvStatus",
+                "/* rom_stealth_gnss_sv */",
+                [
+                    (
+                        "aosp10..11-handleReportSvStatus",
+                        "    private void handleReportSvStatus(SvStatusInfo info) {\n        mGnssStatusListenerHelper.onSvStatusChanged(",
+                        "    private void handleReportSvStatus(SvStatusInfo info) {\n        /* rom_stealth_gnss_sv */\n        if (com.android.server.LocationManagerService.isStealthMockActiveInternal()) {\n            return;\n        }\n        mGnssStatusListenerHelper.onSvStatusChanged(",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "private void reportNmea(long timestamp) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportNmea",
+                "/* rom_stealth_gnss_nmea */",
+                [
+                    (
+                        "aosp10..11-reportNmea",
+                        "    @NativeEntryPoint\n    private void reportNmea(long timestamp) {\n        if (!mItarSpeedLimitExceeded) {",
+                        "    @NativeEntryPoint\n    private void reportNmea(long timestamp) {\n        /* rom_stealth_gnss_nmea */\n        if (!mItarSpeedLimitExceeded\n                && !com.android.server.LocationManagerService.isStealthMockActiveInternal()) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "private void reportMeasurementData(GnssMeasurementsEvent event) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportMeasurementData",
+                "/* rom_stealth_gnss_meas */",
+                [
+                    (
+                        "aosp10..11-reportMeasurementData",
+                        "    @NativeEntryPoint\n    private void reportMeasurementData(GnssMeasurementsEvent event) {\n        if (!mItarSpeedLimitExceeded) {",
+                        "    @NativeEntryPoint\n    private void reportMeasurementData(GnssMeasurementsEvent event) {\n        /* rom_stealth_gnss_meas */\n        if (!mItarSpeedLimitExceeded\n                && !com.android.server.LocationManagerService.isStealthMockActiveInternal()) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "private void reportNavigationMessage(GnssNavigationMessage event) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportNavigationMessage",
+                "/* rom_stealth_gnss_nav */",
+                [
+                    (
+                        "aosp10..11-reportNavigationMessage",
+                        "    @NativeEntryPoint\n    private void reportNavigationMessage(GnssNavigationMessage event) {\n        if (!mItarSpeedLimitExceeded) {",
+                        "    @NativeEntryPoint\n    private void reportNavigationMessage(GnssNavigationMessage event) {\n        /* rom_stealth_gnss_nav */\n        if (!mItarSpeedLimitExceeded\n                && !com.android.server.LocationManagerService.isStealthMockActiveInternal()) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "private void reportLocationBatch(Location[] locationArray) {" in glp_txt:
+            res.append(apply_anchor_variants(
+                glp,
+                "services.GnssLocationProvider.reportLocationBatch",
+                "/* rom_stealth_gnss_batch */",
+                [
+                    (
+                        "aosp10..11-reportLocationBatch",
+                        "    @NativeEntryPoint\n    private void reportLocationBatch(Location[] locationArray) {\n        List<Location> locations = new ArrayList<>(Arrays.asList(locationArray));",
+                        "    @NativeEntryPoint\n    private void reportLocationBatch(Location[] locationArray) {\n        /* rom_stealth_gnss_batch */\n        if (com.android.server.LocationManagerService.isStealthMockActiveInternal()) {\n            return;\n        }\n        List<Location> locations = new ArrayList<>(Arrays.asList(locationArray));",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+
+    # 10. TelephonyRegistry.java: suppress real cell tower broadcasts to non-core listeners while StealthLocation mock is active
+    tr = fwb / "services/core/java/com/android/server/TelephonyRegistry.java"
+    if tr.is_file():
+        tr_txt = tr.read_text(encoding="utf-8", errors="ignore")
+        if "private final Context mContext;" in tr_txt and "Integer.toHexString(events)" in tr_txt:
+            res.append(apply_anchor_variants(
+                tr,
+                "services.TelephonyRegistry.stealth_cell_helper",
+                "shouldSuppressCellLocationForStealth(",
+                [
+                    (
+                        "aosp10..11-Record-helper",
+                        """                    + " events=" + Integer.toHexString(events) + "}";
+        }
+    }
+
+    private final Context mContext;""",
+                        """                    + " events=" + Integer.toHexString(events) + "}";
+        }
+    }
+
+    private static boolean shouldSuppressCellLocationForStealth(Record r) {
+        if (r == null || !LocationManagerService.isStealthMockActiveInternal()) {
+            return false;
+        }
+        String pkg = r.callingPackage;
+        if ("android".equals(pkg)
+                || "com.android.phone".equals(pkg)
+                || "com.android.systemui".equals(pkg)
+                || "com.android.settings".equals(pkg)
+                || "com.android.server.telecom".equals(pkg)) {
+            return false;
+        }
+        return true;
+    }
+
+    private final Context mContext;""",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "r.callback.onCellInfoChanged(cellInfo);" in tr_txt:
+            res.append(apply_anchor_variants(
+                tr,
+                "services.TelephonyRegistry.notifyCellInfo",
+                "/* rom_stealth_tr_cell_info */",
+                [
+                    (
+                        "aosp10..11-notifyCellInfo",
+                        "                            r.callback.onCellInfoChanged(cellInfo);",
+                        "                            /* rom_stealth_tr_cell_info */\n                            r.callback.onCellInfoChanged(shouldSuppressCellLocationForStealth(r)\n                                    ? java.util.Collections.emptyList()\n                                    : cellInfo);",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "r.callback.onCellLocationChanged(new Bundle(cellLocation));" in tr_txt:
+            res.append(apply_anchor_variants(
+                tr,
+                "services.TelephonyRegistry.notifyCellLocation",
+                "/* rom_stealth_tr_cell_loc */",
+                [
+                    (
+                        "aosp10..11-notifyCellLocation",
+                        "                            r.callback.onCellLocationChanged(new Bundle(cellLocation));",
+                        "                            /* rom_stealth_tr_cell_loc */\n                            if (!shouldSuppressCellLocationForStealth(r)) {\n                                r.callback.onCellLocationChanged(new Bundle(cellLocation));\n                            }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+
+    # 11. LocationManagerService.java (A10-11): passive passthrough + mock gps/network provider settings sync
+    if lms.is_file():
+        lms_txt = lms.read_text(encoding="utf-8", errors="ignore")
+        if "if (mStealthMockActive && mStealthMockLocation != null && !provider.isMock()) {" in lms_txt:
+            res.append(apply_anchor_variants(
+                lms,
+                "services.LocationManagerService.passive_passthrough",
+                "!provider.isPassiveLocked()",
+                [
+                    (
+                        "aosp10..11-allow-passive-mock",
+                        "        if (mStealthMockActive && mStealthMockLocation != null && !provider.isMock()) {",
+                        "        if (mStealthMockActive && mStealthMockLocation != null\n                && !provider.isMock() && !provider.isPassiveLocked()) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        if "if (mIsManagedBySettings) {" in lms_txt and "LOCATION_PROVIDERS_ALLOWED" in lms_txt:
+            res.append(apply_anchor_variants(
+                lms,
+                "services.LocationManagerService.mock_providers_allowed",
+                "(isMock() && (GPS_PROVIDER.equals(mName) || NETWORK_PROVIDER.equals(mName)))",
+                [
+                    (
+                        "aosp10..11-keep-providers-allowed-for-mock",
+                        "            if (mIsManagedBySettings) {",
+                        "            if (mIsManagedBySettings\n                    || (isMock() && (GPS_PROVIDER.equals(mName) || NETWORK_PROVIDER.equals(mName)))) {",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+
     return res
 
 
@@ -1155,6 +1348,14 @@ def audit_services(env: AospEnvironment) -> List[PatchResult]:
         res.append(audit_marker(lms, "services.LocationManagerService.hide_test_providers", "isStandardLocationProvider"))
     if appops.is_file():
         res.append(audit_marker(appops, "services.AppOpsService.hide_mock_op", "rom_stealth_hide_mock_appop"))
+    glp = fwb / "services/core/java/com/android/server/location/GnssLocationProvider.java"
+    if not glp.is_file():
+        glp = fwb / "services/core/java/com/android/server/location/gnss/GnssLocationProvider.java"
+    if glp.is_file():
+        res.append(audit_marker(glp, "services.GnssLocationProvider.stealth_suppress", "isStealthMockActiveInternal"))
+    tr = fwb / "services/core/java/com/android/server/TelephonyRegistry.java"
+    if tr.is_file():
+        res.append(audit_marker(tr, "services.TelephonyRegistry.stealth_cell_suppress", "shouldSuppressCellLocationForStealth"))
     if env.pms_filter_path:
         if env.pms_kind == "computer-a13+":
             res.append(audit_marker(env.pms_filter_path, "services.PMS", "rom_stealth_a13_filter_app"))

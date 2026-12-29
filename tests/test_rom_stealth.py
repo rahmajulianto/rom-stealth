@@ -1998,6 +1998,118 @@ class RomStealthTests(unittest.TestCase):
         self.assertIn("if (!isUserAppProcess())", hook_src)
         self.assertIn('"com.android.systemui".equals(pkg)', hook_src)
 
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _create_synthetic_a10_k44_tree(root)
+            fwb = root / "frameworks/base"
+            _write(
+                fwb / "telephony/java/android/telephony/TelephonyManager.java",
+                "public class TelephonyManager {\n"
+                "    public String getImei(int slotIndex) {\n        ITelephony telephony = getITelephony();\n        return null;\n    }\n"
+                "    public String getMeid(int slotIndex) {\n        try {\n            return telephony.getMeidForSlot(slotIndex, getOpPackageName());\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public List<CellInfo> getAllCellInfo() {\n        try {\n            return null;\n        } catch (Exception e) { return null; }\n    }\n"
+                "    public CellLocation getCellLocation() {\n        android.util.SeempLog.record(49);\n        return null;\n    }\n"
+                "    public List<NeighboringCellInfo> getNeighboringCellInfo() {\n        android.util.SeempLog.record(50);\n        return null;\n    }\n"
+                "    public void requestCellInfoUpdate(\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        try {\n        } catch (Exception e) {}\n    }\n"
+                "    public void requestCellInfoUpdate(@NonNull WorkSource workSource,\n            @NonNull @CallbackExecutor Executor executor, @NonNull CellInfoCallback callback) {\n        try {\n        } catch (Exception e) {}\n    }\n}\n",
+            )
+            _write(
+                fwb / "wifi/java/android/net/wifi/WifiScanner.java",
+                "public class WifiScanner {\n"
+                "    public List<ScanResult> getSingleScanResults() {\n        validateChannel();\n        return null;\n    }\n"
+                "    void handleMessage() {\n"
+                "                case CMD_SCAN_RESULT :\n"
+                "                    ((ScanListener) listener).onResults(\n"
+                "                            ((ParcelableScanData) msg.obj).getResults());\n"
+                "                    return;\n"
+                "                case CMD_FULL_SCAN_RESULT :\n"
+                "                    ScanResult result = (ScanResult) msg.obj;\n"
+                "                    ((ScanListener) listener).onFullResult(result);\n"
+                "                    return;\n"
+                "                case CMD_SINGLE_SCAN_COMPLETED:\n"
+                '                    if (DBG) Log.d(TAG, "removing listener for single scan");\n'
+                "                    removeListener(msg.arg2);\n"
+                "                    break;\n"
+                "                case CMD_PNO_NETWORK_FOUND:\n"
+                "                    ((PnoScanListener) listener).onPnoNetworkFound(\n"
+                "                            ((ParcelableScanResults) msg.obj).getResults());\n"
+                "                    return;\n    }\n}\n",
+            )
+            _write(
+                fwb / "services/core/java/com/android/server/location/GnssLocationProvider.java",
+                "public class GnssLocationProvider {\n"
+                "    private void handleReportLocation(boolean hasLatLong, Location location) {\n        if (location.hasSpeed()) {}\n    }\n"
+                "    private void handleReportSvStatus(SvStatusInfo info) {\n        mGnssStatusListenerHelper.onSvStatusChanged();\n    }\n"
+                "    @NativeEntryPoint\n    private void reportNmea(long timestamp) {\n        if (!mItarSpeedLimitExceeded) {}\n    }\n"
+                "    @NativeEntryPoint\n    private void reportMeasurementData(GnssMeasurementsEvent event) {\n        if (!mItarSpeedLimitExceeded) {}\n    }\n"
+                "    @NativeEntryPoint\n    private void reportNavigationMessage(GnssNavigationMessage event) {\n        if (!mItarSpeedLimitExceeded) {}\n    }\n"
+                "    @NativeEntryPoint\n    private void reportLocationBatch(Location[] locationArray) {\n        List<Location> locations = new ArrayList<>(Arrays.asList(locationArray));\n    }\n}\n",
+            )
+            _write(
+                fwb / "services/core/java/com/android/server/TelephonyRegistry.java",
+                "public class TelephonyRegistry {\n"
+                "    private static class Record {\n"
+                "        String callingPackage;\n"
+                "        public String toString() {\n"
+                '            return ""\n'
+                '                    + " events=" + Integer.toHexString(events) + "}";\n'
+                "        }\n    }\n\n"
+                "    private final Context mContext;\n"
+                "    void notifyCellInfo() {\n"
+                "                            r.callback.onCellInfoChanged(cellInfo);\n"
+                "    }\n"
+                "    void notifyCellLocation() {\n"
+                "                            r.callback.onCellLocationChanged(new Bundle(cellLocation));\n"
+                "    }\n}\n",
+            )
+            env = detect_aosp_env(str(root))
+            f_res = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            for comp in (
+                "framework.TelephonyManager.getAllCellInfo",
+                "framework.TelephonyManager.getCellLocation",
+                "framework.TelephonyManager.getNeighboringCellInfo",
+                "framework.TelephonyManager.requestCellInfoUpdate",
+                "framework.TelephonyManager.requestCellInfoUpdateWorkSource",
+                "framework.WifiManager.getScanResults",
+                "framework.WifiScanner.getSingleScanResults",
+                "framework.WifiScanner.ServiceHandler",
+                "framework.Location.isMock",
+                "framework.Location.setMock",
+                "framework.Location.parcel",
+            ):
+                self.assertEqual(f_res[comp], "APPLIED", f"{comp} -> {f_res.get(comp)}")
+
+            s_res = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            for comp in (
+                "services.GnssLocationProvider.reportLocation",
+                "services.GnssLocationProvider.reportSvStatus",
+                "services.GnssLocationProvider.reportNmea",
+                "services.GnssLocationProvider.reportMeasurementData",
+                "services.GnssLocationProvider.reportNavigationMessage",
+                "services.GnssLocationProvider.reportLocationBatch",
+                "services.TelephonyRegistry.stealth_cell_helper",
+                "services.TelephonyRegistry.notifyCellInfo",
+                "services.TelephonyRegistry.notifyCellLocation",
+            ):
+                self.assertEqual(s_res[comp], "APPLIED", f"{comp} -> {s_res.get(comp)}")
+
+            # Idempotency pass
+            f_res2 = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res2["framework.WifiScanner.ServiceHandler"], "ALREADY")
+            self.assertEqual(f_res2["framework.TelephonyManager.getCellLocation"], "ALREADY")
+            self.assertEqual(f_res2["framework.Location.isMock"], "ALREADY")
+            s_res2 = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            self.assertEqual(s_res2["services.GnssLocationProvider.reportNmea"], "ALREADY")
+            self.assertEqual(s_res2["services.TelephonyRegistry.notifyCellLocation"], "ALREADY")
+
+            # Audit pass
+            f_aud = {r.component: r.status for r in audit_framework(env)}
+            self.assertEqual(f_aud["framework.WifiScanner.ServiceHandler"], "OK")
+            self.assertEqual(f_aud["framework.Location.isMock"], "OK")
+            s_aud = {r.component: r.status for r in audit_services(env)}
+            self.assertEqual(s_aud["services.GnssLocationProvider.stealth_suppress"], "OK")
+            self.assertEqual(s_aud["services.TelephonyRegistry.stealth_cell_suppress"], "OK")
+
 
 if __name__ == "__main__":
     unittest.main()
