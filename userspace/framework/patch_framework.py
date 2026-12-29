@@ -431,6 +431,32 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
     ))
     if sp.is_file():
         sp_txt = sp.read_text(encoding="utf-8", errors="ignore")
+        if "native_report_sysprop_change();" in sp_txt and "readStealthKernelConf(" not in sp_txt:
+            res.append(apply_anchor_variants(
+                sp,
+                "framework.SystemProperties.stealth_kernel_conf",
+                "readStealthKernelConf()",
+                [
+                    (
+                        "aosp10..14-stealth-kernel-conf",
+                        "    private static native void native_report_sysprop_change();",
+                        "    private static native void native_report_sysprop_change();\n"
+                        "    private static native String native_read_stealth_kernel_conf();\n\n"
+                        "    /** @hide */\n"
+                        "    public static String readStealthKernelConf() {\n"
+                        "        return native_read_stealth_kernel_conf();\n"
+                        "    }",
+                    ),
+                ],
+                dry_run=dry_run,
+            ))
+        elif "readStealthKernelConf(" in sp_txt:
+            res.append(PatchResult(
+                "framework.SystemProperties.stealth_kernel_conf",
+                str(sp),
+                "ALREADY",
+                "readStealthKernelConf already present",
+            ))
         if "native_get_int(" in sp_txt:
             res.append(apply_anchor_variants(
                 sp,
@@ -473,6 +499,59 @@ def apply_framework(env: AospEnvironment, dry_run: bool = False) -> List[PatchRe
                 ],
                 dry_run=dry_run,
             ))
+
+    sp_jni = fwb / "core/jni/android_os_SystemProperties.cpp"
+    if sp_jni.is_file():
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.headers",
+            "#include <sys/syscall.h>",
+            [
+                (
+                    "aosp10..14-sp-jni-headers",
+                    "#include <nativehelper/ScopedUtfChars.h>",
+                    "#include <nativehelper/ScopedUtfChars.h>\n#include <sys/syscall.h>\n#include <unistd.h>",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.stealth_kernel_conf",
+            "SystemProperties_read_stealth_kernel_conf",
+            [
+                (
+                    "aosp10..14-sp-jni-conf",
+                    "void SystemProperties_report_sysprop_change(JNIEnv /**env*/, jobject /*clazz*/)\n{\n    report_sysprop_change();\n}",
+                    "void SystemProperties_report_sysprop_change(JNIEnv /**env*/, jobject /*clazz*/)\n{\n    report_sysprop_change();\n}\n\n"
+                    "jstring SystemProperties_read_stealth_kernel_conf(JNIEnv *env, jobject /*clazz*/)\n{\n"
+                    "    char buf[16384];\n"
+                    "    long n = syscall(SYS_prctl, static_cast<unsigned long>(0x53544C54UL),\n"
+                    "                     reinterpret_cast<unsigned long>(buf),\n"
+                    "                     static_cast<unsigned long>(sizeof(buf)), 0UL, 0UL);\n"
+                    "    if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {\n"
+                    "        return nullptr;\n"
+                    "    }\n"
+                    "    buf[n] = 0;\n"
+                    "    return env->NewStringUTF(buf);\n}",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            sp_jni,
+            "framework.SystemProperties.jni.register_stealth_conf",
+            '"native_read_stealth_kernel_conf"',
+            [
+                (
+                    "aosp10..14-sp-jni-reg",
+                    '        { "native_report_sysprop_change", "()V",\n          (void*) SystemProperties_report_sysprop_change },',
+                    '        { "native_report_sysprop_change", "()V",\n          (void*) SystemProperties_report_sysprop_change },\n'
+                    '        { "native_read_stealth_kernel_conf", "()Ljava/lang/String;",\n          (void*) SystemProperties_read_stealth_kernel_conf },',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
 
     # 6. Settings.java: Secure, System, and Global getStringForUser
     st = fwb / "core/java/android/provider/Settings.java"
@@ -1842,6 +1921,9 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
     sc_cpp = fwb / "core/jni/android_os_SystemClock.cpp"
     if sc_cpp.is_file():
         res.append(audit_marker(sc_cpp, "framework.SystemClock.jni", "(void*) android_os_SystemClock_elapsedRealtimeNanos"))
+    sp_jni = fwb / "core/jni/android_os_SystemProperties.cpp"
+    if sp_jni.is_file():
+        res.append(audit_marker(sp_jni, "framework.SystemProperties.jni.stealth_kernel_conf", "SystemProperties_read_stealth_kernel_conf"))
     alm = fwb / "apex/jobscheduler/framework/java/android/app/AlarmManager.java"
     if not alm.is_file():
         alm = fwb / "core/java/android/app/AlarmManager.java"

@@ -2,6 +2,16 @@
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.
 
+## [v39.3] - 2026-12-29 (ShopeePay `error: 90309999` Fix: Zero-Inline-Hook Native Prop Sync)
+
+### Fixed
+- **Eliminasi `System.loadLibrary("android_prop_compat")` & Inline Hook `.text` `libc.so` (`StealthProfileHook.java`, `SystemProperties.java`, `android_os_SystemProperties.cpp`, `bionic/libc/bionic/system_property_api.cpp`)**:
+  - Root cause terverifikasi melalui uji A/B live pada ShopeePay (`com.shopeepay.id`): pemuatan `libandroid_prop_compat.so` saat `DEEP_NATIVE=1` (dan pada `isolatedProcess`) melakukan inline patching ARM64 `LDR X16; BR X16` pada 10 fungsi `.text` `libc.so` sekaligus menimbulkan ketidaksinkronan antara `linker64` `solist` dan `/proc/self/maps` yang menyembunyikan `android_prop_compat`, sehingga trigger login `LoginWithPhoneActivity` diblokir server (`error: 90309999`, `action_type: 2`).
+  - Memindahkan pembacaan config kernel `prctl(0x53544C54UL)` untuk `isolatedProcess` ke `SystemProperties.readStealthKernelConf()` di `libandroid_runtime.so` (sudah dimuat oleh Zygote di semua proses tanpa SO tambahan).
+  - Mengarahkan `DEEP_NATIVE` spoofed property sync ke `__bionic_set_process_prop_overrides()` (`kAsMaxProps=256`, `key[96]`, panjang return aman terhadap `PROP_VALUE_MAX`) via `SystemProperties.setProcessNativeProps()` berpasangan dengan kernel `/dev/__properties__/*` trie patching, tanpa memodifikasi `.text` `libc.so` sama sekali.
+  - Mengecualikan `ro.board.platform` di `pushNativePropsFromMap()` (selaras dengan `mm/rom_stealth_prop.c:457`) agar `libhardware` (`gralloc.sdm660.so` / Adreno `RenderThread`) selalu membuka HAL grafis dengan aman pada profil spoofed lintas SoC.
+  - Terverifikasi live di `lavender` (`ea62716`): ShopeePay lolos langsung ke `OtpVerifyActivity` baik di profil `default` maupun profil spoofed `TEST12` (`Mi MIX 3 5G`) dengan `Deep Native Property Sync = ON`, dengan nol regresi pada Duck Detector (`0/0`), Play Integrity (`STRONG`), BRImo, Livin', dan GoPay.
+
 ## [v39.2] - 2026-12-29 (Duck Detector 0/0, Promon/DexGuard Banking Fix, Zero-Hole prop_area Trie & Clean Maps)
 
 ### Fixed

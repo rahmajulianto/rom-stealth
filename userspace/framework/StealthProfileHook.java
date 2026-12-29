@@ -69,8 +69,31 @@ public final class StealthProfileHook {
     private static final int BINDER_TYPE_REFERRER = 2;
     private static final int SAFE_PARCEL_OBJECT_MAGIC = 0x4F45;
 
-    private static native int nativeApplyConfig(String confPath);
-    private static native String nativeReadKernelConf();
+    private static void pushNativePropsFromMap() {
+        String[] kArr;
+        String[] vArr;
+        synchronized (sProps) {
+            int n = sProps.size();
+            if (n == 0) return;
+            kArr = new String[n];
+            vArr = new String[n];
+            int idx = 0;
+            for (Map.Entry<String, String> e : sProps.entrySet()) {
+                String k = e.getKey();
+                if ("ro.board.platform".equals(k)) continue;
+                kArr[idx] = k;
+                vArr[idx] = e.getValue();
+                idx++;
+            }
+            if (idx < n) {
+                kArr = java.util.Arrays.copyOf(kArr, idx);
+                vArr = java.util.Arrays.copyOf(vArr, idx);
+            }
+        }
+        try {
+            android.os.SystemProperties.setProcessNativeProps(kArr, vArr);
+        } catch (Throwable ignored) {}
+    }
 
     private StealthProfileHook() {}
 
@@ -1487,8 +1510,7 @@ public final class StealthProfileHook {
             if (Process.isIsolated()) {
                 String kconf = null;
                 try {
-                    System.loadLibrary("android_prop_compat");
-                    kconf = nativeReadKernelConf();
+                    kconf = android.os.SystemProperties.readStealthKernelConf();
                 } catch (Throwable ignored) {}
                 if (!TextUtils.isEmpty(kconf)) {
                     for (String line : kconf.split("\n")) {
@@ -1583,16 +1605,13 @@ public final class StealthProfileHook {
                 : (!TextUtils.isEmpty(Build.MODEL) ? Build.MODEL : "Android");
 
         if (sStock) {
-            writeOemOtaCertsZip(confPath);
+            if (!fromKernelPrctl) {
+                writeOemOtaCertsZip(confPath);
+            }
             return;
         }
 
-        if (!"0".equals(map.get("DEEP_NATIVE"))) {
-            try {
-                System.loadLibrary("android_prop_compat");
-                nativeApplyConfig(confPath);
-            } catch (Throwable ignored) {}
-        }
+        final boolean deepNative = !"0".equals(map.get("DEEP_NATIVE"));
 
         String brand = map.get("BRAND");
         String mfg = map.get("MANUFACTURER");
@@ -1830,7 +1849,12 @@ public final class StealthProfileHook {
             setBuildField(Build.class, "TYPE", "user");
             setBuildField(Build.class, "TAGS", "release-keys");
         }
-        writeFallbackSpoofBuildProp(confPath);
-        writeOemOtaCertsZip(confPath);
+        if (deepNative) {
+            pushNativePropsFromMap();
+        }
+        if (!fromKernelPrctl) {
+            writeFallbackSpoofBuildProp(confPath);
+            writeOemOtaCertsZip(confPath);
+        }
     }
 }

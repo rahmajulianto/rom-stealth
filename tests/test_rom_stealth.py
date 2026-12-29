@@ -1922,6 +1922,60 @@ class RomStealthTests(unittest.TestCase):
             s_aud = {r.component: r.status for r in audit_services(env)}
             self.assertEqual(s_aud["services.AMS.usb_sanitize"], "OK")
 
+    def test_v39_3_zero_inline_hook_prop_sync(self) -> None:
+        hook_src = (REPO_ROOT / "userspace/framework/StealthProfileHook.java").read_text(encoding="utf-8")
+        self.assertNotIn('System.loadLibrary("android_prop_compat")', hook_src)
+        self.assertIn("SystemProperties.readStealthKernelConf()", hook_src)
+        self.assertIn("SystemProperties.setProcessNativeProps(", hook_src)
+        self.assertIn('"ro.board.platform".equals(k)', hook_src)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _create_synthetic_a10_k44_tree(root)
+            fwb = root / "frameworks/base"
+            _write(
+                fwb / "core/java/android/os/SystemProperties.java",
+                "public class SystemProperties {\n"
+                "    private static native String native_get(String key);\n"
+                "    private static native String native_get(String key, String def);\n"
+                "    private static native void native_report_sysprop_change();\n"
+                "    public static String get(@NonNull String key) {\n"
+                "        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n"
+                "        return native_get(key);\n"
+                "    }\n"
+                "    public static String get(@NonNull String key, @Nullable String def) {\n"
+                "        if (TRACK_KEY_ACCESS) onKeyAccess(key);\n"
+                "        return native_get(key, def);\n"
+                "    }\n"
+                "}\n",
+            )
+            _write(
+                fwb / "core/jni/android_os_SystemProperties.cpp",
+                "#include <nativehelper/ScopedUtfChars.h>\n"
+                "namespace android {\nnamespace {\n"
+                "void SystemProperties_report_sysprop_change(JNIEnv /**env*/, jobject /*clazz*/)\n{\n"
+                "    report_sysprop_change();\n}\n"
+                "}  // namespace\n"
+                "int register_android_os_SystemProperties(JNIEnv *env) {\n"
+                "    const JNINativeMethod method_table[] = {\n"
+                '        { "native_report_sysprop_change", "()V",\n'
+                "          (void*) SystemProperties_report_sysprop_change },\n"
+                "    };\n    return 0;\n}\n}\n",
+            )
+            env = detect_aosp_env(str(root))
+            f_res = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res["framework.SystemProperties.stealth_kernel_conf"], "APPLIED")
+            self.assertEqual(f_res["framework.SystemProperties.jni.headers"], "APPLIED")
+            self.assertEqual(f_res["framework.SystemProperties.jni.stealth_kernel_conf"], "APPLIED")
+            self.assertEqual(f_res["framework.SystemProperties.jni.register_stealth_conf"], "APPLIED")
+
+            f_res2 = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            self.assertEqual(f_res2["framework.SystemProperties.stealth_kernel_conf"], "ALREADY")
+            self.assertEqual(f_res2["framework.SystemProperties.jni.stealth_kernel_conf"], "ALREADY")
+
+            f_aud = {r.component: r.status for r in audit_framework(env)}
+            self.assertEqual(f_aud["framework.SystemProperties.jni.stealth_kernel_conf"], "OK")
+
 
 if __name__ == "__main__":
     unittest.main()
