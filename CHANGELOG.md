@@ -1,3 +1,11 @@
+## v39.2 (2026-12-30)
+- Kernel: upgraded to latest BakaSU (42701) + SUSFS v2.4.0 (`NonGKI_Kernel_Build_2nd`) merged cleanly with `mm/rom_stealth_prop.c`.
+- Native BRENE + SUSFS v2.4.0 hardening integrated into `sys_cfg_sync` + `sys_fs_ctl` (`enable_avc_log_spoofing`, `hide_sus_mnts_for_non_su_procs`, `set_sus_path_uid_filter`, `add_sus_path_loop`, `add_sus_kstat_statically`, and dynamic `set_priority_uid_filter` via `pm list packages -U` for newly installed apps without reboot).
+- `SettingsProvider.java`: hardened `getAllGlobalSettings` and `getAllSecureSettings` to filter `always_strong_*`, `rom_stealth_*`, dev, mock, and a11y keys from non-privileged callers.
+- Christmas MD3 ROM Stealth UI (`RomStealthUiController.java` + `Settings_patched_native.apk`): preserved all v38 Christmas & About Phone assets bit-for-bit and added **Stay Awake on USB** toggle (`Settings.Global.STAY_ON_WHILE_PLUGGED_IN` = 7/0) under Rescue & Runtime without needing Developer Options.
+- Performance: removed all temporary diagnostic hooks (`zprobe`, `ZimpeTrace`, `ZSetTrace`, `ZPropTrace`).
+- Added `docs/PORTING_GUIDE_V392.md` detailing full porting workflow to other devices/ROMs.
+
 # Changelog
 
 Semua perubahan utama pada **ROM Stealth** dicatat di sini berdasarkan commit nyata dan hasil verifikasi build/device.

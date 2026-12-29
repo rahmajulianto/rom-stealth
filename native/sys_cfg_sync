@@ -1,12 +1,95 @@
 #!/system/bin/sh
-# sys_cfg_sync - Rootless-compatible AOSP worker daemon (u:r:sys_cfg_sync:s0) for zero-prompt, zero-AVC App Profiles UI
+# sys_cfg_sync - Rootless-compatible AOSP worker daemon (u:r:sys_cfg_sync:s0) for zero-prompt, zero-AVC App Profiles UI + native BRENE/SUSFS v2.4.0 hardening
 APP_IPC="/data/data/com.android.stealthprofiles/files/ipc"
 CTL="/system/bin/sys_cfg_ctl"
+SUSFS="/system/bin/sys_fs_ctl"
 mkdir -p /data/misc/stealth_profiles/.tmp 2>/dev/null
 chmod 700 /data/misc/stealth_profiles /data/misc/stealth_profiles/.tmp 2>/dev/null
 export TMPDIR="/data/misc/stealth_profiles/.tmp"
 
+apply_brene_susfs() {
+    [ -x "$SUSFS" ] || return 0
+    EN="$(settings get global rom_stealth_brene_enabled 2>/dev/null | tr -d "\r\n")"
+    [ "$EN" = "0" ] && return 0
+
+    "$SUSFS" enable_log 0 >/dev/null 2>&1
+    "$SUSFS" enable_avc_log_spoofing 1 >/dev/null 2>&1
+    "$SUSFS" hide_sus_mnts_for_non_su_procs 1 >/dev/null 2>&1
+    "$SUSFS" set_sus_path_uid_filter "com.android.stealthprofiles,com.nusantara.stealthlocation,com.android.systemui" >/dev/null 2>&1
+
+    # Core root, ADB socket/functionfs, recovery & addon.d paths (BRENE hardening)
+    for p in \
+        /dev/socket/adbd \
+        /dev/usb-ffs/adb \
+        /data/adb \
+        /data/recovery \
+        /storage/emulated/0/Fox \
+        /storage/emulated/0/TWRP \
+        /vendor/bin/install-recovery.sh \
+        /system/bin/install-recovery.sh \
+        /system/addon.d \
+        /system/priv-app/StealthProfiles \
+        /system/priv-app/StealthLocation \
+        /system/etc/stealth_devices.db \
+        /system/etc/permissions/privapp-permissions-stealth.xml \
+        /system/etc/permissions/privapp-permissions-stealthlocation.xml \
+        /system/etc/sysconfig/stealthlocation-whitelist.xml \
+        /system/lib/vendor.lineage.power@1.0.so \
+        /system/lib64/vendor.lineage.power@1.0.so \
+        /system/bin/sys_cfg_ctl \
+        /system/bin/sys_cfg_sync \
+        /system/bin/sys_fs_ctl \
+        /system/etc/init/init.sys_cfg.rc \
+        /system/etc/init/nad-system.rc \
+        /system/etc/selinux/plat_sepolicy.cil \
+        /system/etc/selinux/plat_file_contexts \
+        /system/etc/selinux/plat_seapp_contexts \
+        /system/etc/selinux/plat_service_contexts \
+        /vendor/etc/selinux/plat_pub_versioned.cil \
+        /vendor/etc/selinux/precompiled_sepolicy \
+        /vendor/etc/selinux/vendor_file_contexts \
+        /vendor/etc/selinux/vendor_hwservice_contexts \
+        /vendor/etc/selinux/vendor_sepolicy.cil
+    do
+        [ -e "$p" ] && "$SUSFS" add_sus_path_loop "$p" >/dev/null 2>&1
+    done
+
+    # Hide /data/local/tmp artifacts and normalize directory kstat
+    for f in /data/local/tmp/*; do
+        [ -e "$f" ] && "$SUSFS" add_sus_path_loop "$f" >/dev/null 2>&1
+    done
+    "$SUSFS" add_sus_kstat_statically /data/local/tmp 100 default default 4096 default default default default default default 8 4096 >/dev/null 2>&1
+
+    # Hide suspicious PTYs (BRENE)
+    for n in 0 1 2 3 4 5; do
+        [ -e "/dev/pts/$n" ] && "$SUSFS" add_sus_path_loop "/dev/pts/$n" >/dev/null 2>&1
+    done
+
+    # Hide all app UIDs >= 10000 from getpriority/setpriority/ioprio (SUSFS v2.4.0 + BRENE)
+    PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' '$4 >= 10000 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
+    [ -n "$PKGS" ] && "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
+
+    # Clean up ..5.u.S & KSU manager dirs in /sdcard/Android/{data,media,obb} (BRENE)
+    rm -rf /storage/emulated/0/..5.u.S \
+           /storage/emulated/0/Android/data/..5.u.S \
+           /storage/emulated/0/Android/media/..5.u.S \
+           /storage/emulated/0/Android/obb/..5.u.S 2>/dev/null
+    for mgr in com.rrr333nnn333.breksu me.weishu.kernelsu com.rifsxd.ksunext com.resukisu.resukisu com.resukisu.resukisu.dev com.sukisu.ultra com.sukisu.nova org.bakasu.bakasu; do
+        rm -rf "/storage/emulated/0/Android/data/$mgr" \
+               "/storage/emulated/0/Android/media/$mgr" \
+               "/storage/emulated/0/Android/obb/$mgr" 2>/dev/null
+    done
+
+    # Record verification status privately inside root-only tmp
+    {
+        echo "ver=$("$SUSFS" show version 2>&1)"
+        echo "variant=$("$SUSFS" show variant 2>&1)"
+        echo "features=$("$SUSFS" show enabled_features 2>&1 | wc -l)"
+    } > /data/misc/stealth_profiles/.tmp/fs_guard.status 2>/dev/null
+}
+
 "$CTL" sync-all >/dev/null 2>&1
+apply_brene_susfs
 
 process_queue() {
     QDIR="$1"
@@ -48,6 +131,8 @@ process_queue() {
     mv -f "$TMP" "$RES" 2>/dev/null
 }
 
+LAST_PKG_CNT="$(pm list packages -3 2>/dev/null | wc -l)"
+PKG_TICK=0
 BURST=0
 while true; do
     if [ -s "$APP_IPC/.req" ]; then
@@ -58,6 +143,18 @@ while true; do
         BURST=$((BURST - 1))
         sleep 0.15
     else
+        PKG_TICK=$((PKG_TICK + 1))
+        if [ "$PKG_TICK" -ge 15 ]; then
+            PKG_TICK=0
+            CUR_PKG_CNT="$(pm list packages -3 2>/dev/null | wc -l)"
+            if [ -n "$CUR_PKG_CNT" ] && [ "$CUR_PKG_CNT" != "$LAST_PKG_CNT" ]; then
+                LAST_PKG_CNT="$CUR_PKG_CNT"
+                if [ -x "$SUSFS" ] && [ "$(settings get global rom_stealth_brene_enabled 2>/dev/null | tr -d "\r\n")" != "0" ]; then
+                    PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' '$4 >= 10000 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
+                    [ -n "$PKGS" ] && "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
+                fi
+            fi
+        fi
         sleep 1
     fi
 done
