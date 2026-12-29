@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -109,6 +110,13 @@ public final class RomStealthUiController {
         try {
             Activity act = frag.getActivity();
             if (act != null) {
+                try {
+                    if (act.getWindow() != null) {
+                        act.getWindow().setBackgroundDrawable(new ColorDrawable(pal.bg));
+                        act.getWindow().setStatusBarColor(pal.bg);
+                        act.getWindow().setNavigationBarColor(pal.bg);
+                    }
+                } catch (Throwable ignored) {}
                 ActionBar ab = act.getActionBar();
                 if (ab != null) ab.hide();
                 int hdrId = act.getResources().getIdentifier(

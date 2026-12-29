@@ -31,7 +31,8 @@ mkdir -p "$WORK/ctrl_classes" "$WORK/ctrl_dex"
     "$WORK/ctrl_src/com/android/settings/stealth/AlwaysStrongMd3.java" \
     "$WORK/ctrl_src/com/android/settings/stealth/AlwaysStrongData.java" \
     "$WORK/ctrl_src/com/android/settings/stealth/AlwaysStrongPrefsController.java" \
-    "$WORK/ctrl_src/com/android/settings/stealth/RomStealthUiController.java"
+    "$WORK/ctrl_src/com/android/settings/stealth/RomStealthUiController.java" \
+    "$WORK/ctrl_src/com/android/settings/stealth/SettingsUiPolish.java"
 
 "$D8" --min-api 29 \
     --lib "$FW_JAR" --lib "$PREF_JAR" --lib "$ANDROID_JAR" \
@@ -106,6 +107,42 @@ overrides = """
 """
 t = t.rstrip() + "\n" + overrides
 f.write_text(t)
+# Hook SettingsHomepageActivity.onCreate -> SettingsUiPolish.applyHomepage(this)
+hp = Path("smali_out/com/android/settings/homepage/SettingsHomepageActivity.smali")
+ht = hp.read_text()
+hp_anchor = "    invoke-virtual {p0, p1}, Landroid/app/Activity;->setContentView(I)V"
+assert hp_anchor in ht, "SettingsHomepageActivity anchor missing"
+ht = ht.replace(
+    hp_anchor,
+    hp_anchor + "\n\n    invoke-static {p0}, Lcom/android/settings/stealth/SettingsUiPolish;->applyHomepage(Landroid/app/Activity;)V",
+    1,
+)
+hp.write_text(ht)
+
+# Hook SettingsBaseActivity.onCreate right at :catch_cb (p0 is still Activity, right after setStatusBarColor!)
+sb = Path("smali_out/com/android/settings/core/SettingsBaseActivity.smali")
+st = sb.read_text()
+sb_anchor = "    :catch_cb\n    const p1, 0x7f0a030a"
+assert sb_anchor in st, "SettingsBaseActivity :catch_cb anchor missing"
+st = st.replace(
+    sb_anchor,
+    "    :catch_cb\n    invoke-static {p0}, Lcom/android/settings/stealth/SettingsUiPolish;->applySubpage(Landroid/app/Activity;)V\n\n    const p1, 0x7f0a030a",
+    1,
+)
+sb.write_text(st)
+
+# Hook NadAboutHeaderPreference.onBindViewHolder -> SettingsUiPolish.polishAboutHeader(holder)
+ab = Path("smali_out/com/android/settings/deviceinfo/aboutphone/NadAboutHeaderPreference.smali")
+at = ab.read_text()
+ab_anchor = "    invoke-super {p0, p1}, Landroidx/preference/Preference;->onBindViewHolder(Landroidx/preference/PreferenceViewHolder;)V"
+assert ab_anchor in at, "NadAboutHeaderPreference anchor missing"
+at = at.replace(
+    ab_anchor,
+    ab_anchor + "\n\n    invoke-static {p1}, Lcom/android/settings/stealth/SettingsUiPolish;->polishAboutHeader(Landroidx/preference/PreferenceViewHolder;)V",
+    1,
+)
+ab.write_text(at)
+
 print("SMALI_HOOK_OK")
 PY
 
