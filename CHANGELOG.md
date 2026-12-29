@@ -1,3 +1,18 @@
+## v39.6 (2026-12-30)
+- **Grab (`libpsec.so`) & Credolab (`libCredolabNative.so`) Kernel Hardening**:
+  - Added deterministic per-UID 128-bit eMMC/SD CID isolation (`rom_stealth_get_mmc_cid`) in `drivers/mmc/core/{mmc,sd}.c`.
+  - Sanitized suspicious loop backing files in `drivers/block/loop.c` (`loop_attr_backing_file_show`).
+  - Added Credolab Frida port `27047` to `rom_stealth_is_hidden_tcp_port()` and expanded blocked paths (`SuperSU`, `.magisk`, `ksud`, `we-need-root`, `xposed.installer`, `BstSharedFolder`, `ratel_container`, `ratelConfig.properties`).
+  - Added HideAppList-scoped hiding of `/sdcard/Download` ROM/GApps/Keybox/Detector/patch filenames in `rom_stealth_is_hidden_dirent()` without breaking File Manager or AlwaysStrong pickers.
+- **Multi-Profile Cross-App & Persistence Leak Fixes**:
+  - Isolated `AccountManager.getUserData()` / `setUserData()` per profile (`StealthProfileHook.namespaceAccountKey()`) for non-Google accounts (Tokopedia `com.zhiliaoapp.account` & ShopeePay `type` sync account) and expanded `filterAccounts()`.
+  - Blocked cross-app sibling `ContentProvider` tracking/ID sharing (`InfoContentProvider`, `SecShareDataProvider`, `AccountInfoProvider`, `OneTapLoginTokenProvider`, `TTReferrerForLemon8Provider`, `PreinstallAttributionProvider`) in `ContentResolver.query()` / `call()`.
+  - Excluded multi-profile enrolled apps from Google Auto Backup in `AppBackupUtils.appIsEligibleForBackup()` (closes Tokopedia `tpc_sp.xml` cloud restore leaks).
+- **Complete Multi-Profile Swap & Deep Cleanup (`native/sys_cfg_ctl`)**:
+  - Fixed `$BASE` -> `$STORE` typo in `cmd_auto_enroll_all()`.
+  - Added `/sdcard/Android/media/<pkg>`, `/sdcard/Android/obb/<pkg>`, and per-app public residue (`GrabQRCode-*.png`, `/sdcard/saved`, `CreativeTool`, `TIKTOK`, `Documents/LinkAja`) swap in `cmd_switch()`, plus `bmgr wipe`.
+  - Upgraded `clean_sdcard_scan_bait()` & `cmd_cleanup()` (telemetry/crash/anr/szlog/koom/public residue + recovery folders) and added `cmd_deep_clean()` for orphaned uninstalled package dirs and detector reports.
+
 ## v39.5 (2026-12-30)
 - **Tokopedia `liboecsec_ov.so` Differential Errno-Oracle Fix (`fs/namei.c`)**: Blocked paths now return `-EACCES` instead of `-EEXIST` in `mknodat` and `-ENOENT` in `do_unlinkat`, eliminating `path` vs `path + "_bytedance"` differential detection.
 - **Tokopedia `libbd-install.so` Cross-Profile Inode Isolation (`mm/rom_stealth_prop.c`, `fs/stat.c`, `fs/readdir.c`, `fs/proc/task_mmu.c`)**: Added deterministic per-UID bijective `rom_stealth_adjust_inode(sb, ino)` for enrolled multi-profile apps across `stat`/`fstat`, `getdents`/`getdents64`, and `/proc/self/maps` while keeping non-enrolled processes untouched.

@@ -343,6 +343,21 @@ bool rom_stealth_is_hidden_dirent(struct file *dir_file, const char *name, int n
 		return true;
 	if (namlen == 2 && memcmp(name, "su", 2) == 0)
 		return true;
+	if (rom_stealth_is_hide_applist_current()) {
+		if ((namlen >= 10 && memcmp(name, "Nusantara-", 10) == 0) ||
+		    (namlen >= 10 && memcmp(name, "PixelGApps", 10) == 0) ||
+		    (namlen >= 8  && memcmp(name, "NikGapps", 8) == 0) ||
+		    (namlen >= 12 && memcmp(name, "AlwaysStrong", 12) == 0) ||
+		    (namlen >= 13 && memcmp(name, "duck_detector", 13) == 0) ||
+		    (namlen >= 10 && memcmp(name, "evokerrkey", 10) == 0) ||
+		    (namlen >= 6  && memcmp(name, "keybox", 6) == 0) ||
+		    (namlen == 8  && memcmp(name, "pif.json", 8) == 0) ||
+		    (namlen >= 14 && memcmp(name, "magisk_patched", 14) == 0) ||
+		    (namlen >= 12 && memcmp(name, "libc32_fixed", 12) == 0) ||
+		    (namlen >= 12 && memcmp(name, "libc64_fixed", 12) == 0) ||
+		    (namlen >= 15 && memcmp(name, "test_clean_libc", 15) == 0))
+			return true;
+	}
 	return false;
 }
 
@@ -1504,6 +1519,18 @@ static int rs_check_kpath_internal(const char *buf, bool is_open, int open_flags
 	    strcmp(buf, "/vendor/bin/su") == 0 ||
 	    strcmp(buf, "/odm/bin/su") == 0 ||
 	    strcmp(buf, "/system/app/Superuser.apk") == 0 ||
+	    strncmp(buf, "/system/app/SuperSU", 19) == 0 ||
+	    strcmp(buf, "/sbin/.magisk") == 0 ||
+	    strcmp(buf, "/data/magisk.apk") == 0 ||
+	    strcmp(buf, "/system/bin/ksud") == 0 ||
+	    strncmp(buf, "/system/bin/.ext", 16) == 0 ||
+	    strncmp(buf, "/system/usr/we-need-root", 24) == 0 ||
+	    strcmp(buf, "/system/xbin/mu") == 0 ||
+	    strncmp(buf, "/su/su.d", 8) == 0 ||
+	    strncmp(buf, "/data/data/de.robv.android.xposed.installer", 43) == 0 ||
+	    strstr(buf, "BstSharedFolder") != NULL ||
+	    strstr(buf, "ratel_container") != NULL ||
+	    strstr(buf, "ratelConfig.properties") != NULL ||
 	    strcmp(buf, "/system/bin/sys_cfg_sync") == 0 ||
 	    strcmp(buf, "/system/bin/sys_cfg_ctl") == 0 ||
 	    strcmp(buf, "/system/bin/sys_fs_ctl") == 0 ||
@@ -1962,6 +1989,57 @@ u64 rom_stealth_adjust_inode(struct super_block *sb, u64 ino)
 	return ino ^ (u64)mask;
 }
 EXPORT_SYMBOL(rom_stealth_adjust_inode);
+
+/*
+ * Deterministic per-UID eMMC/SD 128-bit CID for enrolled multi-profile apps.
+ * Isolates /sys/class/block/mmcblkX/device/cid (probed by Grab libpsec.so).
+ */
+bool rom_stealth_get_mmc_cid(u32 uid, u32 out_cid[4])
+{
+	u32 h0 = 0, h1 = 0, h2 = 0, h3 = 0;
+	int i;
+	unsigned long flags;
+	const char *p;
+
+	if (!out_cid || (uid % 100000U) < 10000U)
+		return false;
+
+	spin_lock_irqsave(&stealth_lock, flags);
+	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
+		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
+			h0 = 0x811c9dc5U;
+			h1 = 0x9e3779b9U;
+			h2 = 0x85ebca6bU;
+			h3 = 0xc2b2ae35U;
+			for (p = g_uid_map[i].soc_serial; *p; p++) {
+				h0 = (h0 ^ (u8)*p) * 16777619U;
+				h1 = (h1 ^ (u8)*p) * 2246822519U;
+			}
+			for (p = g_uid_map[i].boot_id; *p; p++) {
+				h2 = (h2 ^ (u8)*p) * 16777619U;
+				h3 = (h3 ^ (u8)*p) * 3266489917U;
+			}
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&stealth_lock, flags);
+
+	if (!h0)
+		return false;
+
+	/* Realistic Samsung/SK-Hynix/Micron eMMC MID (0x15/0x90/0x13) + valid PSN/MDT */
+	{
+		static const u8 mids[3] = { 0x15, 0x90, 0x13 };
+		u8 mid = mids[h0 % 3];
+		out_cid[0] = ((u32)mid << 24) | (0x0100U << 8) | ((h0 >> 8) & 0xFFU);
+		out_cid[1] = 0x44483644U ^ ((h1 & 0x0F0F0F0FU) << 0);
+		out_cid[2] = h2;
+		out_cid[3] = (h3 & 0xFFFFFF00U) | 0x01U;
+	}
+	return true;
+}
+EXPORT_SYMBOL(rom_stealth_get_mmc_cid);
+
 
 bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 {
@@ -2545,7 +2623,8 @@ bool rom_stealth_is_hidden_tcp_port(u16 srcp, u16 destp)
 	if (srcp == 5555 || destp == 5555 ||
 	    srcp == 5037 || destp == 5037 ||
 	    srcp == 27042 || destp == 27042 ||
-	    srcp == 27043 || destp == 27043)
+	    srcp == 27043 || destp == 27043 ||
+	    srcp == 27047 || destp == 27047)
 		return true;
 	return false;
 }

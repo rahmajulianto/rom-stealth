@@ -1031,6 +1031,43 @@ public final class StealthProfileHook {
         return false;
     }
 
+    public static String namespaceAccountKey(Account account, String key) {
+        if (!sEnrolled || account == null || key == null || !isUserAppProcess()) {
+            return key;
+        }
+        if (isGoogleAccountType(account.type)) {
+            return key;
+        }
+        String tag = !TextUtils.isEmpty(sSsaid) ? sSsaid : (sActivePkg != null ? sActivePkg : "default");
+        String prefix = "rs_" + tag + "_";
+        return key.startsWith(prefix) ? key : (prefix + key);
+    }
+
+    public static boolean shouldBlockCrossAppProvider(String authority) {
+        if (!sEnrolled || TextUtils.isEmpty(authority) || (!sHideApplist && !sStrictApplist) || !isUserAppProcess()) {
+            return false;
+        }
+        String pkg = sActivePkg;
+        if (!TextUtils.isEmpty(pkg) && (authority.equals(pkg) || authority.startsWith(pkg + "."))) {
+            return false;
+        }
+        String low = authority.toLowerCase(java.util.Locale.US);
+        // Cross-app sibling ID / token / activity-time sharing providers (Shopee, Tokopedia/ByteDance, Lemon8)
+        if (low.contains("secsharedataprovider") ||
+            low.contains("accountinfoprovider") ||
+            low.contains("onetaplogintokenprovider") ||
+            low.contains("ttreferrerforlemon8") ||
+            low.contains("preinstallattribution") ||
+            low.contains("com.bytedance.ies.common.push.account") ||
+            low.contains("com.zhiliaoapp") ||
+            low.contains("com.ss.android.ugc") ||
+            low.contains("com.shopee.app.commonbiz.multiapps") ||
+            (low.contains("shopee") && (pkg == null || !low.startsWith(pkg.toLowerCase(java.util.Locale.US))))) {
+            return true;
+        }
+        return false;
+    }
+
     public static Account[] filterAccounts(Account[] orig) {
         if (!sEnrolled || orig == null || orig.length == 0 || !isUserAppProcess()) {
             return orig;
@@ -1047,7 +1084,14 @@ public final class StealthProfileHook {
                 out.add(a);
                 continue;
             }
-            if (sHideApplist && (a.type.contains("zhiliaoapp") || a.type.contains("bytedance"))) {
+            if (sHideApplist && (a.type.contains("zhiliaoapp") || a.type.contains("bytedance")
+                    || a.type.contains("ss.android.ugc") || a.type.contains("shopee")
+                    || "type".equals(a.type))) {
+                if (!isOwnAccountType(sActivePkg, a.type)) {
+                    continue;
+                }
+            }
+            if (false) {
                 continue;
             }
             if (sStrictApplist && !isOwnAccountType(sActivePkg, a.type)) {

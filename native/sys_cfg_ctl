@@ -18,7 +18,7 @@ SSAID_XML="/data/system/users/0/settings_ssaid.xml"
 DEVICES_DB="/system/etc/stealth_devices.db"
 
 BACKUP_ROOT="/sdcard/StealthBackups"
-HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .face .mixplorer .utdid* .umeng* .cuid* .turing* .push_deviceid"
+HIDDEN_PATS=".snssdk* *snssdk_openudid* *clientudid* .bytedance* .com.ss.* .tt_* .DataStorage .UTSystemConfig .Uc2DataStorage .Uc2UTSystemConfig .com.taobao.dp .gs_file .gs_fs0 .cri .face .mixplorer .utdid* .umeng* .cuid* .turing* .push_deviceid .osdata ratelConfig.properties *ratel_container*"
 
 # Seamless one-time migration from legacy /data/adb/stealth_profiles without touching /data/adb once $STORE exists
 if [ ! -d "$STORE" ] && [ -d "$LEGACY_STORE" ]; then
@@ -192,6 +192,62 @@ clean_sdcard_scan_bait() {
         com.migu.controller com.qihoo.permmgr org.appspot.apprtc; do
         [ -e "/sdcard/Android/data/$bait" ] && rm -rf "/sdcard/Android/data/$bait" 2>/dev/null
     done
+    # Remove known recovery/SUSFS sentinel folders scanned by Shopee/Grab/Zimperium
+    for rdir in /sdcard/Fox /sdcard/TWRP /sdcard/OrangeFox /sdcard/XBackup /sdcard/..5.u.S \
+        /sdcard/Android/data/..5.u.S /sdcard/Android/media/..5.u.S /sdcard/Android/obb/..5.u.S; do
+        [ -e "$rdir" ] && rm -rf "$rdir" 2>/dev/null
+    done
+}
+
+swap_app_public_residue() {
+    local PKG="$1" SRC_PROF="$2" DST_PROF="$3"
+    local PDIR="$STORE/$PKG"
+    local SAVE_DIR="$PDIR/$SRC_PROF/pub_residue"
+    local REST_DIR="$PDIR/$DST_PROF/pub_residue"
+    mkdir -p "$SAVE_DIR" 2>/dev/null
+
+    case "$PKG" in
+        com.grabtaxi.passenger)
+            if [ -d /sdcard/saved ]; then
+                rm -rf "$SAVE_DIR/saved" 2>/dev/null
+                mv /sdcard/saved "$SAVE_DIR/saved" 2>/dev/null
+            fi
+            mkdir -p "$SAVE_DIR/Pictures" 2>/dev/null
+            for qr in /sdcard/Pictures/GrabQRCode-*.png; do
+                [ -e "$qr" ] && mv -f "$qr" "$SAVE_DIR/Pictures/" 2>/dev/null
+            done
+            if [ -d "$REST_DIR/saved" ]; then
+                mv "$REST_DIR/saved" /sdcard/saved 2>/dev/null
+            fi
+            if [ -d "$REST_DIR/Pictures" ]; then
+                mkdir -p /sdcard/Pictures 2>/dev/null
+                for qr in "$REST_DIR/Pictures"/GrabQRCode-*.png; do
+                    [ -e "$qr" ] && mv -f "$qr" /sdcard/Pictures/ 2>/dev/null
+                done
+            fi
+            ;;
+        com.tokopedia.tkpd)
+            for td in CreativeTool TIKTOK; do
+                if [ -d "/sdcard/$td" ]; then
+                    rm -rf "$SAVE_DIR/$td" 2>/dev/null
+                    mv "/sdcard/$td" "$SAVE_DIR/$td" 2>/dev/null
+                fi
+                if [ -d "$REST_DIR/$td" ]; then
+                    mv "$REST_DIR/$td" "/sdcard/$td" 2>/dev/null
+                fi
+            done
+            ;;
+        com.telkom.mwallet)
+            if [ -d /sdcard/Documents/LinkAja ]; then
+                rm -rf "$SAVE_DIR/LinkAja" 2>/dev/null
+                mv /sdcard/Documents/LinkAja "$SAVE_DIR/LinkAja" 2>/dev/null
+            fi
+            if [ -d "$REST_DIR/LinkAja" ]; then
+                mkdir -p /sdcard/Documents 2>/dev/null
+                mv "$REST_DIR/LinkAja" /sdcard/Documents/LinkAja 2>/dev/null
+            fi
+            ;;
+    esac
 }
 
 set_stealth_list_member() {
@@ -812,7 +868,7 @@ write_sprop_file() {
             fi
             printf 'ro.crypto.state=encrypted\nro.oem_unlock_supported=0\nsys.oem_unlock_allowed=0\n'
             printf 'ro.boot.verifiedbootstate=green\nro.boot.veritymode=enforcing\nro.boot.flash.locked=1\n'
-            printf 'ro.boot.vbmeta.device_state=locked\nvendor.boot.vbmeta.device_state=locked\n'
+            printf 'ro.boot.vbmeta.device_state=locked\nvendor.boot.vbmeta.device_state=locked\nro.debuggable=0\nro.secure=1\nro.dalvik.vm.native.bridge=0\n'
         } > "$TMP" 2>/dev/null && mv -f "$TMP" "$DST" 2>/dev/null
         return $?
     fi
@@ -1165,8 +1221,17 @@ cmd_switch() {
             rm -rf "$PDIR/$ACT/ext_data"
             mv "/sdcard/Android/data/$PKG" "$PDIR/$ACT/ext_data"
         fi
+        if [ -d "/sdcard/Android/media/$PKG" ]; then
+            rm -rf "$PDIR/$ACT/ext_media"
+            mv "/sdcard/Android/media/$PKG" "$PDIR/$ACT/ext_media"
+        fi
+        if [ -d "/sdcard/Android/obb/$PKG" ]; then
+            rm -rf "$PDIR/$ACT/ext_obb"
+            mv "/sdcard/Android/obb/$PKG" "$PDIR/$ACT/ext_obb"
+        fi
 
         swap_sdcard_hidden "$PKG" "$ACT" "$TARGET"
+        swap_app_public_residue "$PKG" "$ACT" "$TARGET"
         swap_keystore_for_uid "$PKG" "$UID_NUM" "$ACT" "$TARGET"
 
         if [ -d "$PDIR/$TARGET/data" ]; then
@@ -1195,6 +1260,15 @@ cmd_switch() {
             mkdir -p "/sdcard/Android/data"
             mv "$PDIR/$TARGET/ext_data" "/sdcard/Android/data/$PKG"
         fi
+        if [ -d "$PDIR/$TARGET/ext_media" ]; then
+            mkdir -p "/sdcard/Android/media"
+            mv "$PDIR/$TARGET/ext_media" "/sdcard/Android/media/$PKG"
+        fi
+        if [ -d "$PDIR/$TARGET/ext_obb" ]; then
+            mkdir -p "/sdcard/Android/obb"
+            mv "$PDIR/$TARGET/ext_obb" "/sdcard/Android/obb/$PKG"
+        fi
+        bmgr wipe com.google.android.gms/.backup.BackupTransportService "$PKG" >/dev/null 2>&1 || true
 
         PROFS="$(sed -n 's/^PROFILES=//p' "$PDIR/meta.conf")"
         printf 'ACTIVE=%s\nPROFILES=%s\n' "$TARGET" "$PROFS" > "$PDIR/meta.conf"
@@ -1388,6 +1462,30 @@ cmd_cleanup() {
         fi
     done
     [ -f "/data/data/$PKG/.stealth_accounts.properties" ] && rm -f "/data/data/$PKG/.stealth_accounts.properties" 2>/dev/null && CLEANED=$((CLEANED + 1))
+
+    # 2b. Clean external SDK telemetry/crash/log directories & app-specific public residue
+    for sub in anr java_crash native_crash rn_crash2 non_fatal koom szlog dre_error frame_graph monitor emergency_channel; do
+        if [ -d "/sdcard/Android/data/$PKG/files/$sub" ]; then
+            rm -rf "/sdcard/Android/data/$PKG/files/$sub" 2>/dev/null && CLEANED=$((CLEANED + 1))
+        fi
+    done
+    case "$PKG" in
+        com.grabtaxi.passenger)
+            [ -d /sdcard/saved ] && rm -rf /sdcard/saved 2>/dev/null && CLEANED=$((CLEANED + 1))
+            for qr in /sdcard/Pictures/GrabQRCode-*.png; do
+                [ -e "$qr" ] && rm -f "$qr" 2>/dev/null && CLEANED=$((CLEANED + 1))
+            done
+            ;;
+        com.tokopedia.tkpd)
+            for td in /sdcard/CreativeTool /sdcard/TIKTOK; do
+                [ -d "$td" ] && rm -rf "$td" 2>/dev/null && CLEANED=$((CLEANED + 1))
+            done
+            ;;
+        com.telkom.mwallet)
+            [ -d /sdcard/Documents/LinkAja ] && rm -rf /sdcard/Documents/LinkAja 2>/dev/null && CLEANED=$((CLEANED + 1))
+            ;;
+    esac
+    bmgr wipe com.google.android.gms/.backup.BackupTransportService "$PKG" >/dev/null 2>&1 || true
 
     # 3. Clean root/cloud-phone scan bait folders & re-enforce storage isolation
     clean_sdcard_scan_bait
@@ -1932,7 +2030,7 @@ cmd_auto_enroll_all() {
             SKIP=$((SKIP + 1))
             continue
         fi
-        PDIR="$BASE/$PKG"
+        PDIR="$STORE/$PKG"
         if [ -f "$PDIR/meta.conf" ]; then
             SKIP=$((SKIP + 1))
             continue
@@ -1953,6 +2051,34 @@ cmd_auto_enroll_all() {
     done
     sync_kernel_stealth_lists >/dev/null 2>&1
     echo "AUTO_ENROLLED:$COUNT:SKIPPED:$SKIP"
+}
+
+cmd_deep_clean() {
+    local CNT=0
+    clean_sdcard_scan_bait
+    # Remove detector logs/diagnostics & stray test dumps in /sdcard/ root & /sdcard/Download/
+    for f in /sdcard/Download/duck_detector_report_*.txt /sdcard/Download/AlwaysStrong-diag.txt \
+             /sdcard/*.xml /sdcard/duck_*.png /sdcard/brimo_*.png /sdcard/livin_*.png \
+             /sdcard/octo.png /sdcard/about_final.png /sdcard/disp_s.png /sdcard/v_*.png \
+             /sdcard/sl*.png /sdcard/vending_fg.png; do
+        [ -e "$f" ] && rm -f "$f" 2>/dev/null && CNT=$((CNT + 1))
+    done
+    # Remove detector OBB/data leftovers for uninstalled packages across Android/{data,media,obb}
+    local INSTALLED="$(pm list packages 2>/dev/null | sed 's/^package://')"
+    for root in /sdcard/Android/data /sdcard/Android/media /sdcard/Android/obb; do
+        [ -d "$root" ] || continue
+        for d in "$root"/*; do
+            [ -d "$d" ] || continue
+            local bn="$(basename "$d")"
+            case "$bn" in
+                .*|com.android.*|com.google.*) continue ;;
+            esac
+            if ! printf '%s\n' "$INSTALLED" | grep -qx "$bn"; then
+                rm -rf "$d" 2>/dev/null && CNT=$((CNT + 1))
+            fi
+        done
+    done
+    echo "DEEP_CLEANED:$CNT"
 }
 
 cmd_sync_all() {
@@ -1978,6 +2104,7 @@ case "$1" in
     regen-ids)     cmd_regen_ids "$2" ;;
     status)        cmd_status "$2" ;;
     cleanup)       cmd_cleanup "$2" ;;
+    deep-clean)    cmd_deep_clean ;;
     backup-tar)      cmd_backup_tar "$2" "$3" "$4" "$5" "$6" "$7" ;;
     list-backups)    cmd_list_backups "$2" ;;
     set-backup-meta) cmd_set_backup_meta "$2" "$3" "$4" "$5" ;;

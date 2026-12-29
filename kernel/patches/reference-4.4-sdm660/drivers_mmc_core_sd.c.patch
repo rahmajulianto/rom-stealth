@@ -1,0 +1,33 @@
+diff --git a/drivers/mmc/core/sd.c b/drivers/mmc/core/sd.c
+index f24c6ad7..287ef365 100644
+--- a/drivers/mmc/core/sd.c
++++ b/drivers/mmc/core/sd.c
+@@ -13,6 +13,8 @@
+ #include <linux/err.h>
+ #include <linux/sizes.h>
+ #include <linux/slab.h>
++#include <linux/cred.h>
++#include <linux/rom_stealth.h>
+ #include <linux/stat.h>
+ #include <linux/pm_runtime.h>
+ 
+@@ -747,8 +749,17 @@ out:
+ 	return err;
+ }
+ 
+-MMC_DEV_ATTR(cid, "%08x%08x%08x%08x\n", card->raw_cid[0], card->raw_cid[1],
+-	card->raw_cid[2], card->raw_cid[3]);
++static ssize_t mmc_cid_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct mmc_card *card = mmc_dev_to_card(dev);
++	u32 cid[4];
++
++	if (rom_stealth_get_mmc_cid(from_kuid(&init_user_ns, current_uid()), cid))
++		return snprintf(buf, PAGE_SIZE, "%08x%08x%08x%08x\n", cid[0], cid[1], cid[2], cid[3]);
++	return snprintf(buf, PAGE_SIZE, "%08x%08x%08x%08x\n", card->raw_cid[0], card->raw_cid[1],
++		card->raw_cid[2], card->raw_cid[3]);
++}
++static DEVICE_ATTR(cid, S_IRUGO, mmc_cid_show, NULL);
+ MMC_DEV_ATTR(csd, "%08x%08x%08x%08x\n", card->raw_csd[0], card->raw_csd[1],
+ 	card->raw_csd[2], card->raw_csd[3]);
+ MMC_DEV_ATTR(scr, "%08x%08x\n", card->raw_scr[0], card->raw_scr[1]);

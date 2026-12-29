@@ -1,0 +1,138 @@
+diff --git a/core/java/android/accounts/AccountManager.java b/core/java/android/accounts/AccountManager.java
+index 0adf88e5..36cda297 100644
+--- a/core/java/android/accounts/AccountManager.java
++++ b/core/java/android/accounts/AccountManager.java
+@@ -513,7 +513,8 @@ public class AccountManager {
+         if (account == null) throw new IllegalArgumentException("account is null");
+         if (key == null) throw new IllegalArgumentException("key is null");
+         try {
+-            return mService.getUserData(account, key);
++            final String rsKey = android.app.StealthProfileHook.namespaceAccountKey(account, key);
++            return mService.getUserData(account, rsKey);
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }
+@@ -589,7 +590,8 @@ public class AccountManager {
+     @NonNull
+     public Account[] getAccounts() {
+         try {
+-            return mService.getAccounts(null, mContext.getOpPackageName());
++            /* rom_stealth_filter_accounts */
++            return android.app.StealthProfileHook.filterAccounts(mService.getAccounts(null, mContext.getOpPackageName()));
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }
+@@ -609,7 +611,8 @@ public class AccountManager {
+     @NonNull
+     public Account[] getAccountsAsUser(int userId) {
+         try {
+-            return mService.getAccountsAsUser(null, userId, mContext.getOpPackageName());
++            /* rom_stealth_filter_accounts_as_user */
++            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsAsUser(null, userId, mContext.getOpPackageName()));
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }
+@@ -626,7 +629,7 @@ public class AccountManager {
+     @NonNull
+     public Account[] getAccountsForPackage(String packageName, int uid) {
+         try {
+-            return mService.getAccountsForPackage(packageName, uid, mContext.getOpPackageName());
++            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsForPackage(packageName, uid, mContext.getOpPackageName()));
+         } catch (RemoteException re) {
+             throw re.rethrowFromSystemServer();
+         }
+@@ -648,8 +651,9 @@ public class AccountManager {
+     @NonNull
+     public Account[] getAccountsByTypeForPackage(String type, String packageName) {
+         try {
+-            return mService.getAccountsByTypeForPackage(type, packageName,
+-                    mContext.getOpPackageName());
++            /* rom_stealth_filter_accounts_by_type_pkg */
++            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsByTypeForPackage(type, packageName,
++                    mContext.getOpPackageName()));
+         } catch (RemoteException re) {
+             throw re.rethrowFromSystemServer();
+         }
+@@ -720,8 +724,9 @@ public class AccountManager {
+     @UnsupportedAppUsage
+     public Account[] getAccountsByTypeAsUser(String type, UserHandle userHandle) {
+         try {
+-            return mService.getAccountsAsUser(type, userHandle.getIdentifier(),
+-                    mContext.getOpPackageName());
++            /* rom_stealth_filter_accounts_by_type */
++            return android.app.StealthProfileHook.filterAccounts(mService.getAccountsAsUser(type, userHandle.getIdentifier(),
++                    mContext.getOpPackageName()));
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }
+@@ -1483,7 +1488,8 @@ public class AccountManager {
+         if (account == null) throw new IllegalArgumentException("account is null");
+         if (key == null) throw new IllegalArgumentException("key is null");
+         try {
+-            mService.setUserData(account, key, value);
++            final String rsKey = android.app.StealthProfileHook.namespaceAccountKey(account, key);
++            mService.setUserData(account, rsKey, value);
+         } catch (RemoteException e) {
+             throw e.rethrowFromSystemServer();
+         }
+diff --git a/core/java/android/content/ContentResolver.java b/core/java/android/content/ContentResolver.java
+index 5cf5ef6d..d3e18c56 100644
+--- a/core/java/android/content/ContentResolver.java
++++ b/core/java/android/content/ContentResolver.java
+@@ -877,6 +877,8 @@ public abstract class ContentResolver implements ContentInterface {
+             @Nullable String[] projection, @Nullable String selection,
+             @Nullable String[] selectionArgs, @Nullable String sortOrder,
+             @Nullable CancellationSignal cancellationSignal) {
++        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, selectionArgs);
++        if (stealthGsf != null) return stealthGsf;
+         Bundle queryArgs = createSqlQueryBundle(selection, selectionArgs, sortOrder);
+         return query(uri, projection, queryArgs, cancellationSignal);
+     }
+@@ -918,6 +920,11 @@ public abstract class ContentResolver implements ContentInterface {
+             @Nullable CancellationSignal cancellationSignal) {
+         android.util.SeempLog.record_uri(13, uri);
+         Preconditions.checkNotNull(uri, "uri");
++        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);
++        if (stealthGsf != null) return stealthGsf;
++        if (android.app.StealthProfileHook.shouldBlockCrossAppProvider(uri.getAuthority())) {
++            return null;
++        }
+ 
+         try {
+             if (mWrapped != null) {
+@@ -2030,6 +2037,9 @@ public abstract class ContentResolver implements ContentInterface {
+             @Nullable String arg, @Nullable Bundle extras) {
+         Preconditions.checkNotNull(authority, "authority");
+         Preconditions.checkNotNull(method, "method");
++        if (android.app.StealthProfileHook.shouldBlockCrossAppProvider(authority)) {
++            return null;
++        }
+ 
+         try {
+             if (mWrapped != null) return mWrapped.call(authority, method, arg, extras);
+diff --git a/services/backup/java/com/android/server/backup/utils/AppBackupUtils.java b/services/backup/java/com/android/server/backup/utils/AppBackupUtils.java
+index 35dfccf3..3445be4b 100644
+--- a/services/backup/java/com/android/server/backup/utils/AppBackupUtils.java
++++ b/services/backup/java/com/android/server/backup/utils/AppBackupUtils.java
+@@ -76,6 +76,21 @@ public class AppBackupUtils {
+         if ((app.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) == 0) {
+             return false;
+         }
++        // 1b. ROM Stealth: exclude multi-profile enrolled apps from Google Auto Backup
++        // so cloud restore never leaks preferences (e.g., Tokopedia tpc_sp.xml) across profiles.
++        if (app.packageName != null && !UserHandle.isCore(app.uid)) {
++            try {
++                android.app.Application sysApp = android.app.ActivityThread.currentApplication();
++                if (sysApp != null) {
++                    String ssaid = android.provider.Settings.Secure.getString(
++                            sysApp.getContentResolver(), "rom_stealth_ssaid_" + app.packageName);
++                    if (ssaid != null && !ssaid.isEmpty()) {
++                        return false;
++                    }
++                }
++            } catch (Throwable ignored) {
++            }
++        }
+ 
+         // 2. they run as a system-level uid
+         if (UserHandle.isCore(app.uid)) {

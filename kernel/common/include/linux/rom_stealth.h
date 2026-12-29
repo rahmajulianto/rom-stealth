@@ -55,6 +55,7 @@ bool rom_stealth_is_hidden_tcp_port(u16 srcp, u16 destp);
 bool rom_stealth_is_suspicious_selinux_label(const char *buf, size_t len);
 struct super_block;
 u64 rom_stealth_adjust_inode(struct super_block *sb, u64 ino);
+bool rom_stealth_get_mmc_cid(u32 uid, u32 out_cid[4]);
 ssize_t rom_stealth_sanitize_selinux_xattr(char *kvalue, ssize_t len, size_t buf_size);
 ssize_t rom_stealth_sanitize_proc_attr(const char *attr_name, char *buf, ssize_t len);
 
