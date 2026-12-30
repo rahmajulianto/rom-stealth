@@ -55,6 +55,13 @@ public final class RomStealth {
     /** Auto-profile template: "stock" (clean IDs, keep model) or "random" (random device profile from DB). */
     public static final String KEY_AUTO_PROFILE_MODE = "rom_stealth_auto_profile_mode";
 
+    /** Active performance profile in Settings.Global ("balance" or "garap"). */
+    public static final String KEY_PERF_MODE = "rom_stealth_perf_mode";
+    /** Persistent init trigger property (hidden from uid >= 10000 by kernel trie). */
+    public static final String PROP_PERF_MODE = "persist.sys.rom_stealth.perf_mode";
+    public static final String PERF_MODE_BALANCE = "balance";
+    public static final String PERF_MODE_GARAP = "garap";
+
     public static final String BAKASU_MANAGER_PKG = "com.resukisu.resukisu";
 
     private static final Set<String> DEFAULT_HIDDEN_PACKAGES = Collections.unmodifiableSet(

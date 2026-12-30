@@ -165,6 +165,26 @@ process_queue() {
     mv -f "$TMP" "$RES" 2>/dev/null
 }
 
+# Ensure default Gboard IME on clean/dirty boot if unset or pointing to removed AOSP LatinIME
+CUR_IME="$(settings get secure default_input_method 2>/dev/null | tr -d "\r\n")"
+GBOARD_IME="com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+if [ -z "$CUR_IME" ] || [ "$CUR_IME" = "null" ] || [ "$CUR_IME" = "com.android.inputmethod.latin/.LatinIME" ]; then
+    if pm path com.google.android.inputmethod.latin >/dev/null 2>&1; then
+        ime enable "$GBOARD_IME" >/dev/null 2>&1
+        ime set "$GBOARD_IME" >/dev/null 2>&1
+    fi
+fi
+
+# Sync persisted ROM Stealth performance mode (balance | garap)
+PERF_MODE="$(settings get global rom_stealth_perf_mode 2>/dev/null | tr -d "\r\n")"
+if [ "$PERF_MODE" != "garap" ]; then
+    PERF_MODE="balance"
+fi
+CUR_PERF_PROP="$(getprop persist.sys.rom_stealth.perf_mode 2>/dev/null | tr -d "\r\n")"
+if [ "$CUR_PERF_PROP" != "$PERF_MODE" ]; then
+    setprop persist.sys.rom_stealth.perf_mode "$PERF_MODE" 2>/dev/null || true
+fi
+
 LAST_PKG_CNT="$(pm list packages -3 2>/dev/null | wc -l)"
 PKG_TICK=0
 BURST=0

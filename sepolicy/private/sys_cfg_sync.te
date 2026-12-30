@@ -73,3 +73,4 @@ allow sys_cfg_sync activity_service:service_manager find;
 allow sys_cfg_sync package_service:service_manager find;
 allow sys_cfg_sync settings_service:service_manager find;
 allow sys_cfg_sync appops_service:service_manager find;
+set_prop(sys_cfg_sync, system_prop)

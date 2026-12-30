@@ -52,15 +52,113 @@
 
     </PreferenceCategory>
 
+
+    <PreferenceCategory
+        android:key="stealth_alwaysstrong_category"
+        android:title="@string/rom_stealth_cat_alwaysstrong">
+
+        <SwitchPreference
+            android:key="stealth_as_enabled"
+            android:title="@string/rom_stealth_as_enabled_title"
+            android:summary="@string/rom_stealth_as_enabled_summary"
+            android:defaultValue="false" />
+
+        <SwitchPreference
+            android:key="stealth_as_pif_enabled"
+            android:title="@string/rom_stealth_as_pif_enabled_title"
+            android:summary="@string/rom_stealth_as_pif_enabled_summary"
+            android:defaultValue="false" />
+
+        <SwitchPreference
+            android:key="stealth_as_spoof_props"
+            android:title="@string/rom_stealth_as_spoof_props_title"
+            android:summary="@string/rom_stealth_as_spoof_props_summary"
+            android:defaultValue="false" />
+
+        <SwitchPreference
+            android:key="stealth_as_spoof_vending"
+            android:title="@string/rom_stealth_as_spoof_vending_title"
+            android:summary="@string/rom_stealth_as_spoof_vending_summary"
+            android:defaultValue="false" />
+
+        <SwitchPreference
+            android:key="stealth_as_keybox_enabled"
+            android:title="@string/rom_stealth_as_keybox_enabled_title"
+            android:summary="@string/rom_stealth_as_keybox_enabled_summary"
+            android:defaultValue="false" />
+
+        <SwitchPreference
+            android:key="stealth_as_auto_target"
+            android:title="@string/rom_stealth_as_auto_target_title"
+            android:summary="@string/rom_stealth_as_auto_target_summary"
+            android:defaultValue="false" />
+
+        <Preference
+            android:key="stealth_as_target_apps"
+            android:title="@string/rom_stealth_as_target_apps_title"
+            android:summary="@string/rom_stealth_as_target_apps_summary" />
+
+        <SwitchPreference
+            android:key="stealth_as_spoof_provider"
+            android:title="@string/rom_stealth_as_spoof_provider_title"
+            android:summary="@string/rom_stealth_as_spoof_provider_summary"
+            android:defaultValue="false" />
+
+        <Preference
+            android:key="stealth_as_fetch_keybox"
+            android:title="@string/rom_stealth_as_fetch_keybox_title"
+            android:summary="@string/rom_stealth_as_fetch_keybox_summary" />
+
+        <Preference
+            android:key="stealth_as_edit_keybox"
+            android:title="@string/rom_stealth_as_edit_keybox_title"
+            android:summary="@string/rom_stealth_as_edit_keybox_summary" />
+
+        <Preference
+            android:key="stealth_as_fetch_pif"
+            android:title="@string/rom_stealth_as_fetch_pif_title"
+            android:summary="@string/rom_stealth_as_fetch_pif_summary" />
+
+        <Preference
+            android:key="stealth_as_edit_pif"
+            android:title="@string/rom_stealth_as_edit_pif_title"
+            android:summary="@string/rom_stealth_as_edit_pif_summary" />
+
+        <Preference
+            android:key="stealth_as_restart_gms"
+            android:title="@string/rom_stealth_as_restart_gms_title"
+            android:summary="@string/rom_stealth_as_restart_gms_summary" />
+
+        <Preference
+            android:key="stealth_as_status"
+            android:title="@string/rom_stealth_as_status_title"
+            android:selectable="false" />
+
+    </PreferenceCategory>
+
     <PreferenceCategory
         android:key="stealth_system_category"
         android:title="@string/rom_stealth_cat_system">
+
+        <ListPreference
+            android:key="stealth_perf_mode"
+            android:title="@string/rom_stealth_perf_mode_title"
+            android:summary="@string/rom_stealth_perf_mode_balance_summary"
+            android:entries="@array/rom_stealth_perf_mode_entries"
+            android:entryValues="@array/rom_stealth_perf_mode_values"
+            android:defaultValue="balance" />
 
         <SwitchPreference
             android:key="stealth_auto_adb"
             android:title="@string/rom_stealth_auto_adb_title"
             android:summary="@string/rom_stealth_auto_adb_summary"
             android:defaultValue="true" />
+
+        <SwitchPreference
+            android:key="stealth_stay_awake"
+            android:title="@string/rom_stealth_stay_awake_title"
+            android:summary="@string/rom_stealth_stay_awake_summary"
+            android:defaultValue="false" />
 
         <Preference
             android:key="stealth_engine_status"

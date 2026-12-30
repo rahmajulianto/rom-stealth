@@ -1,6 +1,9 @@
 package com.android.settings.stealth;
 
+import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.pm.IPackageDataObserver;
 import android.app.settings.SettingsEnums;
 import android.content.ComponentName;
 import android.content.Context;
@@ -19,7 +22,10 @@ import android.os.SystemProperties;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.InputType;
+import android.util.Base64;
 import android.util.DisplayMetrics;
+import com.android.internal.util.custom.AlwaysStrongEngine;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -34,6 +40,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.SwitchPreference;
 
@@ -46,7 +53,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class RomStealthFragment extends SettingsPreferenceFragment {
     private static final String KEY_APP_PROFILES = "stealth_open_app_profiles";
@@ -57,7 +72,23 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
     private static final String KEY_HIDDEN_PKGS = "stealth_hidden_pkgs";
     private static final String KEY_HIDE_A11Y = "stealth_hide_a11y";
     private static final String KEY_AUTO_ADB = "stealth_auto_adb";
+    private static final String KEY_PERF_MODE = "stealth_perf_mode";
+    private static final String KEY_STAY_AWAKE = "stealth_stay_awake";
     private static final String KEY_ENGINE_STATUS = "stealth_engine_status";
+    private static final String KEY_AS_ENABLED = "stealth_as_enabled";
+    private static final String KEY_AS_PIF_ENABLED = "stealth_as_pif_enabled";
+    private static final String KEY_AS_SPOOF_PROPS = "stealth_as_spoof_props";
+    private static final String KEY_AS_SPOOF_VENDING = "stealth_as_spoof_vending";
+    private static final String KEY_AS_KEYBOX_ENABLED = "stealth_as_keybox_enabled";
+    private static final String KEY_AS_AUTO_TARGET = "stealth_as_auto_target";
+    private static final String KEY_AS_TARGET_APPS = "stealth_as_target_apps";
+    private static final String KEY_AS_SPOOF_PROVIDER = "stealth_as_spoof_provider";
+    private static final String KEY_AS_FETCH_KEYBOX = "stealth_as_fetch_keybox";
+    private static final String KEY_AS_EDIT_KEYBOX = "stealth_as_edit_keybox";
+    private static final String KEY_AS_FETCH_PIF = "stealth_as_fetch_pif";
+    private static final String KEY_AS_EDIT_PIF = "stealth_as_edit_pif";
+    private static final String KEY_AS_RESTART_GMS = "stealth_as_restart_gms";
+    private static final String KEY_AS_STATUS = "stealth_as_status";
 
     private static final class AppEntry {
         final String label;
@@ -119,6 +150,9 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
                 getString(R.string.rom_stealth_hide_a11y_title),
                 getString(R.string.rom_stealth_hide_a11y_summary), false);
         bindAutoAdbSwitch();
+        bindPerfModeSelector();
+        bindStayAwakeSwitch();
+        bindAlwaysStrongControls();
 
         refreshSummaries();
     }
@@ -160,6 +194,56 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         });
     }
 
+
+    private void bindPerfModeSelector() {
+        ListPreference lp = (ListPreference) findPreference(KEY_PERF_MODE);
+        final Context ctx = getPrefContext();
+        if (lp == null || ctx == null) return;
+        String mode = Settings.Global.getString(ctx.getContentResolver(), RomStealth.KEY_PERF_MODE);
+        if (!RomStealth.PERF_MODE_GARAP.equals(mode)) {
+            mode = RomStealth.PERF_MODE_BALANCE;
+        }
+        lp.setValue(mode);
+        updatePerfModeSummary(lp, mode);
+        lp.setOnPreferenceChangeListener((preference, newValue) -> {
+            String sel = RomStealth.PERF_MODE_GARAP.equals(String.valueOf(newValue))
+                    ? RomStealth.PERF_MODE_GARAP
+                    : RomStealth.PERF_MODE_BALANCE;
+            Settings.Global.putString(ctx.getContentResolver(), RomStealth.KEY_PERF_MODE, sel);
+            try {
+                SystemProperties.set(RomStealth.PROP_PERF_MODE, sel);
+            } catch (Throwable ignored) {
+            }
+            updatePerfModeSummary(lp, sel);
+            return true;
+        });
+    }
+
+    private void updatePerfModeSummary(ListPreference lp, String mode) {
+        if (RomStealth.PERF_MODE_GARAP.equals(mode)) {
+            lp.setSummary(R.string.rom_stealth_perf_mode_garap_summary);
+        } else {
+            lp.setSummary(R.string.rom_stealth_perf_mode_balance_summary);
+        }
+    }
+
+    private void bindStayAwakeSwitch() {
+        SwitchPreference sw = (SwitchPreference) findPreference(KEY_STAY_AWAKE);
+        final Context ctx = getPrefContext();
+        if (sw == null || ctx == null) return;
+        boolean enabled = Settings.Global.getInt(
+                ctx.getContentResolver(), Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0) != 0;
+        sw.setChecked(enabled);
+        sw.setOnPreferenceChangeListener((preference, newValue) -> {
+            boolean on = Boolean.TRUE.equals(newValue);
+            Settings.Global.putInt(
+                    ctx.getContentResolver(),
+                    Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
+                    on ? 7 : 0);
+            return true;
+        });
+    }
+
     private void bindPicker(final String prefKey, final String secureKey,
             final String dialogTitle, final String dialogSubtitle,
             final boolean includeSystemNonCore) {
@@ -176,8 +260,11 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         final Context ctx = getPrefContext();
         if (ctx == null) return;
 
+        final boolean isGlobalKey = AlwaysStrongEngine.KEY_TARGET_APPS.equals(secureKey);
         final Set<String> selected = new HashSet<>(RomStealth.parseSet(
-                Settings.Secure.getString(ctx.getContentResolver(), secureKey)));
+                isGlobalKey
+                        ? Settings.Global.getString(ctx.getContentResolver(), secureKey)
+                        : Settings.Secure.getString(ctx.getContentResolver(), secureKey)));
 
         final Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -356,8 +443,13 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         cancelBtn.setOnClickListener(v -> dialog.dismiss());
 
         saveBtn.setOnClickListener(v -> {
-            Settings.Secure.putString(ctx.getContentResolver(),
-                    secureKey, RomStealth.serializeSet(selected));
+            if (isGlobalKey) {
+                Settings.Global.putString(ctx.getContentResolver(),
+                        secureKey, RomStealth.serializeSet(selected));
+            } else {
+                Settings.Secure.putString(ctx.getContentResolver(),
+                        secureKey, RomStealth.serializeSet(selected));
+            }
             refreshSummaries();
             dialog.dismiss();
         });
@@ -440,6 +532,8 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
         updateCountSummary(KEY_HIDE_A11Y, RomStealth.KEY_HIDE_A11Y_APPS,
                 getString(R.string.rom_stealth_hide_a11y_summary));
 
+        refreshAlwaysStrongStatus();
+
         Preference stPref = findPreference(KEY_ENGINE_STATUS);
         if (stPref != null) {
             String se = SELinux.isSELinuxEnforced() ? "Enforcing" : "Permissive";
@@ -459,6 +553,303 @@ public class RomStealthFragment extends SettingsPreferenceFragment {
             pref.setSummary(emptySummary);
         } else {
             pref.setSummary(set.size() + " app(s) selected");
+        }
+    }
+
+    private void bindAlwaysStrongControls() {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+
+        bindGlobalSwitch(KEY_AS_ENABLED, AlwaysStrongEngine.KEY_ENABLED);
+        bindGlobalSwitch(KEY_AS_PIF_ENABLED, AlwaysStrongEngine.KEY_PIF_ENABLED);
+        bindGlobalSwitch(KEY_AS_SPOOF_PROPS, AlwaysStrongEngine.KEY_SPOOF_PROPS);
+        bindGlobalSwitch(KEY_AS_SPOOF_VENDING, AlwaysStrongEngine.KEY_SPOOF_VENDING);
+        bindGlobalSwitch(KEY_AS_KEYBOX_ENABLED, AlwaysStrongEngine.KEY_KEYBOX_ENABLED);
+        bindGlobalSwitch(KEY_AS_AUTO_TARGET, AlwaysStrongEngine.KEY_AUTO_TARGET);
+        bindGlobalSwitch(KEY_AS_SPOOF_PROVIDER, AlwaysStrongEngine.KEY_SPOOF_PROVIDER);
+
+        bindPicker(KEY_AS_TARGET_APPS, AlwaysStrongEngine.KEY_TARGET_APPS,
+                getString(R.string.rom_stealth_as_target_apps_title),
+                getString(R.string.rom_stealth_as_target_apps_summary), false);
+
+        Preference fetchKb = findPreference(KEY_AS_FETCH_KEYBOX);
+        if (fetchKb != null) {
+            fetchKb.setOnPreferenceClickListener(p -> {
+                fetchKeyboxAsync();
+                return true;
+            });
+        }
+
+        Preference editKb = findPreference(KEY_AS_EDIT_KEYBOX);
+        if (editKb != null) {
+            editKb.setOnPreferenceClickListener(p -> {
+                showTextConfigDialog(
+                        "Manual Keybox XML",
+                        "Paste full <AndroidAttestation>...</AndroidAttestation> XML or tap Clear.",
+                        AlwaysStrongEngine.KEY_KEYBOX_XML,
+                        true);
+                return true;
+            });
+        }
+
+        Preference fetchPif = findPreference(KEY_AS_FETCH_PIF);
+        if (fetchPif != null) {
+            fetchPif.setOnPreferenceClickListener(p -> {
+                fetchLatestPifAsync();
+                return true;
+            });
+        }
+
+        Preference editPif = findPreference(KEY_AS_EDIT_PIF);
+        if (editPif != null) {
+            editPif.setOnPreferenceClickListener(p -> {
+                showTextConfigDialog(
+                        "Manual PIF Config",
+                        "Paste or edit KEY=VALUE PIF fields (empty = no PIF spoofing).",
+                        AlwaysStrongEngine.KEY_PIF_PROP,
+                        false);
+                return true;
+            });
+        }
+
+        Preference restartGms = findPreference(KEY_AS_RESTART_GMS);
+        if (restartGms != null) {
+            restartGms.setOnPreferenceClickListener(p -> {
+                restartPlayIntegrityStack();
+                return true;
+            });
+        }
+    }
+
+    private void bindGlobalSwitch(String prefKey, final String globalKey) {
+        SwitchPreference sw = (SwitchPreference) findPreference(prefKey);
+        final Context ctx = getPrefContext();
+        if (sw == null || ctx == null) return;
+        boolean enabled = Settings.Global.getInt(ctx.getContentResolver(), globalKey, 0) == 1;
+        sw.setChecked(enabled);
+        sw.setOnPreferenceChangeListener((preference, newValue) -> {
+            boolean on = Boolean.TRUE.equals(newValue);
+            Settings.Global.putInt(ctx.getContentResolver(), globalKey, on ? 1 : 0);
+            refreshAlwaysStrongStatus();
+            return true;
+        });
+    }
+
+    private void showTextConfigDialog(final String title, final String hint,
+            final String globalKey, final boolean isKeybox) {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+        String current = Settings.Global.getString(ctx.getContentResolver(), globalKey);
+        if (current == null) current = "";
+
+        final EditText input = new EditText(ctx);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(8);
+        input.setMaxLines(14);
+        input.setTextSize(11f);
+        input.setText(current);
+        input.setHint(hint);
+
+        new AlertDialog.Builder(ctx)
+                .setTitle(title)
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    String val = input.getText() != null ? input.getText().toString().trim() : "";
+                    if (isKeybox && !val.isEmpty()) {
+                        AlwaysStrongEngine.KeyboxBundle parsed = AlwaysStrongEngine.parseKeyboxXml(val);
+                        if (parsed.isEmpty()) {
+                            Toast.makeText(ctx, "Invalid keybox.xml (no valid EC/RSA key+chain)", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                    } else if (!isKeybox && !val.isEmpty()) {
+                        Map<String, String> pif = AlwaysStrongEngine.parseProp(val);
+                        if (!pif.containsKey("FINGERPRINT")) {
+                            Toast.makeText(ctx, "Invalid PIF config (FINGERPRINT= missing)", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                    }
+                    Settings.Global.putString(ctx.getContentResolver(), globalKey, val);
+                    refreshAlwaysStrongStatus();
+                    Toast.makeText(ctx, isKeybox ? "Keybox saved & verified" : "PIF config saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("Clear", (d, w) -> {
+                    Settings.Global.putString(ctx.getContentResolver(), globalKey, "");
+                    refreshAlwaysStrongStatus();
+                    Toast.makeText(ctx, isKeybox ? "Keybox cleared" : "PIF cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void fetchKeyboxAsync() {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+        Toast.makeText(ctx, "Fetching keybox from evoker.qzz.io...", Toast.LENGTH_SHORT).show();
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                String b64 = httpGet("https://evoker.qzz.io/key");
+                byte[] decoded = Base64.decode(b64.trim(), Base64.DEFAULT);
+                String xml = new String(decoded, StandardCharsets.UTF_8).trim();
+                AlwaysStrongEngine.KeyboxBundle bundle = AlwaysStrongEngine.parseKeyboxXml(xml);
+                if (bundle.isEmpty()) {
+                    throw new IllegalStateException("Keybox crypto validation failed");
+                }
+                final String info = bundle.summary();
+                main.post(() -> {
+                    Settings.Global.putString(ctx.getContentResolver(),
+                            AlwaysStrongEngine.KEY_KEYBOX_XML, xml);
+                    refreshAlwaysStrongStatus();
+                    Toast.makeText(ctx, "Keybox loaded: " + info, Toast.LENGTH_LONG).show();
+                });
+            } catch (Throwable t) {
+                main.post(() -> Toast.makeText(ctx,
+                        "Keybox fetch failed: " + t.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "AlwaysStrongKeyboxFetch").start();
+    }
+
+    private void fetchLatestPifAsync() {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+        Toast.makeText(ctx, "Fetching bluejay.pif.prop...", Toast.LENGTH_SHORT).show();
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String[] urls = new String[]{
+                    "https://raw.githubusercontent.com/Vagelis1608/get_the_canary_miner/main/devices/bluejay.pif.prop",
+                    "https://cdn.jsdelivr.net/gh/Vagelis1608/get_the_canary_miner@main/devices/bluejay.pif.prop"
+            };
+            Throwable lastErr = null;
+            String body = null;
+            for (String u : urls) {
+                try {
+                    String resp = httpGet(u);
+                    if (resp != null && resp.contains("FINGERPRINT=google/")) {
+                        body = resp.trim();
+                        break;
+                    }
+                } catch (Throwable t) {
+                    lastErr = t;
+                }
+            }
+            if (body == null) {
+                final String msg = lastErr != null ? lastErr.getMessage() : "No valid PIF returned";
+                main.post(() -> Toast.makeText(ctx, "PIF fetch failed: " + msg, Toast.LENGTH_LONG).show());
+                return;
+            }
+            final String pifText = body;
+            Map<String, String> parsed = AlwaysStrongEngine.parseProp(pifText);
+            final String label = parsed.getOrDefault("MODEL", "Pixel")
+                    + " " + parsed.getOrDefault("ID", "")
+                    + " (" + parsed.getOrDefault("SECURITY_PATCH", "") + ")";
+            main.post(() -> {
+                Settings.Global.putString(ctx.getContentResolver(),
+                        AlwaysStrongEngine.KEY_PIF_PROP, pifText);
+                refreshAlwaysStrongStatus();
+                Toast.makeText(ctx, "PIF updated: " + label, Toast.LENGTH_LONG).show();
+            });
+        }, "AlwaysStrongPifFetch").start();
+    }
+
+    private static String httpGet(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("User-Agent", "AlwaysStrong-Native/2.0");
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            throw new IllegalStateException("HTTP " + code);
+        }
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+        } finally {
+            conn.disconnect();
+        }
+        return sb.toString();
+    }
+
+    private void restartPlayIntegrityStack() {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                am.clearApplicationUserData("com.android.vending", new IPackageDataObserver.Stub() {
+                    @Override
+                    public void onRemoveCompleted(String packageName, boolean succeeded) {}
+                });
+                am.forceStopPackage("com.android.vending");
+                am.forceStopPackage("com.google.android.gms");
+            }
+            Toast.makeText(ctx, "Cleared Play Store data & restarted GMS/Vending", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(ctx, "Restart failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshAlwaysStrongStatus() {
+        final Context ctx = getPrefContext();
+        if (ctx == null) return;
+
+        boolean master = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_ENABLED, 0) == 1;
+        boolean pifOn = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_PIF_ENABLED, 0) == 1;
+        boolean propsOn = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_SPOOF_PROPS, 0) == 1;
+        boolean kbOn = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_KEYBOX_ENABLED, 0) == 1;
+        boolean autoTarget = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_AUTO_TARGET, 0) == 1;
+        boolean spOn = Settings.Global.getInt(ctx.getContentResolver(), AlwaysStrongEngine.KEY_SPOOF_PROVIDER, 0) == 1;
+
+        String[] subKeys = new String[]{
+                KEY_AS_PIF_ENABLED, KEY_AS_SPOOF_PROPS, KEY_AS_SPOOF_VENDING,
+                KEY_AS_KEYBOX_ENABLED, KEY_AS_AUTO_TARGET, KEY_AS_TARGET_APPS,
+                KEY_AS_SPOOF_PROVIDER
+        };
+        for (String k : subKeys) {
+            Preference p = findPreference(k);
+            if (p != null) {
+                p.setEnabled(master);
+            }
+        }
+        Preference targetPref = findPreference(KEY_AS_TARGET_APPS);
+        if (targetPref != null) {
+            Set<String> targets = RomStealth.parseSet(
+                    Settings.Global.getString(ctx.getContentResolver(), AlwaysStrongEngine.KEY_TARGET_APPS));
+            if (autoTarget) {
+                targetPref.setSummary("All apps targeted (Auto-Target ON)");
+            } else if (targets.isEmpty()) {
+                targetPref.setSummary("GMS / Play Store / GSF (tap to add extra apps)");
+            } else {
+                targetPref.setSummary("GMS / Play Store / GSF + " + targets.size() + " extra app(s)");
+            }
+        }
+
+        Preference st = findPreference(KEY_AS_STATUS);
+        if (st == null) return;
+
+        String kbXml = Settings.Global.getString(ctx.getContentResolver(), AlwaysStrongEngine.KEY_KEYBOX_XML);
+        AlwaysStrongEngine.KeyboxBundle kbBundle = AlwaysStrongEngine.parseKeyboxXml(kbXml);
+        String kbStatus = kbBundle.summary();
+
+        String pifRaw = Settings.Global.getString(ctx.getContentResolver(), AlwaysStrongEngine.KEY_PIF_PROP);
+        String pifStatus;
+        if (pifRaw == null || pifRaw.trim().isEmpty()) {
+            pifStatus = "Empty";
+        } else {
+            Map<String, String> pif = AlwaysStrongEngine.parseProp(pifRaw);
+            pifStatus = pif.getOrDefault("MODEL", "Custom")
+                    + " " + pif.getOrDefault("ID", "?")
+                    + " / " + pif.getOrDefault("SECURITY_PATCH", "?");
+        }
+
+        if (!master) {
+            st.setSummary("DISABLED (Zero hooks) | PIF: " + pifStatus + " | Keybox: " + kbStatus);
+        } else {
+            st.setSummary("ACTIVE | PIF: " + (pifOn ? (pifStatus + (propsOn ? " +Props" : "")) : "OFF")
+                    + " | Keybox: " + (kbOn ? kbStatus : (spOn ? "BasicFallback" : "OFF")));
         }
     }
 }
