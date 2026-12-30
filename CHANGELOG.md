@@ -1,3 +1,7 @@
+## v39.7 (2026-12-30) — Linux 4.4.302 LTS Kernel Upgrade & Full Source Manifest Sync
+- **Kernel Upgrade (`4.4.247` -> `4.4.302-perf`)**: Rebased SDM660 `lavender` kernel onto official LineageOS Linux `4.4.302` EOL (`android_kernel_xiaomi_sdm660` @ `a2472b7a`) with WireGuard, `CONFIG_ELLIPTICLABS`, BakaSU 42701, SUSFS v2.4.0, `posix-timers.c` `CLOCK_BOOTTIME` alignment, and all `v39.6` ROM Stealth hooks (`57/57` `audit_kernel` OK, verified full AOSP `boot.img` & `dtbo.img` build).
+- **Native Packaging & Tree Hygiene**: Added `cc_prebuilt_binary` for `sys_fs_ctl` in `external/stealth_native/Android.bp` + `PRODUCT_PACKAGES`, replaced hardcoded `CLANG_PREBUILTS` path in `BoardConfig.mk`, aligned Android 10 fingerprint, excluded `vendor/nusantara/signing/` via `.gitignore`, and synced 13 direct `nad-10` GitHub repos + 12 lossless binary patches (`nusantara10-lavender/source_patches_v397`).
+
 ## v39.6 (2026-12-30)
 - **Grab (`libpsec.so`) & Credolab (`libCredolabNative.so`) Kernel Hardening**:
   - Added deterministic per-UID 128-bit eMMC/SD CID isolation (`rom_stealth_get_mmc_cid`) in `drivers/mmc/core/{mmc,sd}.c`.
