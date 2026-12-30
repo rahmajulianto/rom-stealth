@@ -86,3 +86,13 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | Shopee `ro.boot.veritymode` / `ro.secureboot.lockstate` / probe paths | `/dev/__properties__` + VFS scans (`XBackup`, `edxp`, `taichi`, `thanos`, `Download/magisk*`) | Enforced in `mm/rom_stealth_prop.c` (`rs_resolve_prop_override`, `rs_check_kpath_internal`, `rom_stealth_is_hidden_dirent`). |
 | Honeypot `[B6]` (`user_prio_consistency` & `live_anchor_prio`) | `getpriority(PRIO_USER)` checking `MediaProvider` & `Launcher3` | `sys_cfg_sync` passes only root/stealth/modding manager UIDs to `set_priority_uid_filter`. |
 | Honeypot `[C5]` (`vfs_mount_topology`) | `tmpfs under RO partition: /vendor/dsp/cdsp/fastrpc_shell_3` | `fs/proc_namespace.c` calls `rom_stealth_hide_mount()` in all 6 `show_*`/`susfs_show_*` paths with `fastrpc_shell_3`. |
+
+## Tokopedia & Grab / Credolab / Multi-Profile Hardening Matrix (v39.5 & v39.6)
+
+| Target / Probe | Mechanism | v39.5 / v39.6 Mitigation |
+| --- | --- | --- |
+| Tokopedia `liboecsec_ov.so` (`sub_a65d8`) | Differential `errno`-oracle (`faccessat`, `mknodat`, `unlinkat` on `path` vs `path + "_bytedance"`) | `fs/namei.c` (`rom_stealth_mknodat` converts `-EEXIST` to `-EACCES` on blocked paths; `rom_stealth_unlinkat` returns `-ENOENT` on blocked/hidden paths). |
+| Tokopedia `libbd-install.so` (`X.kHV` / `JNIUtils.getInInfos`) | Filesystem inode fingerprinting across profiles | Deterministic per-UID bijective `rom_stealth_adjust_inode(sb, ino)` across `fs/stat.c`, `fs/readdir.c`, and `fs/proc/task_mmu.c`. |
+| Tokopedia PIPO Probe (`X.ezD`) | `WifiManager.getDhcpInfo()`, `PowerProfile.getAveragePower("battery.capacity")`, `BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER` | Per-profile `getSpoofedDhcpInfo`, `getSpoofedBatteryCapacityMah`, and `adjustBatteryChargeCounter` in `StealthProfileHook.java` + framework hooks. |
+| Grab `libpsec.so` (`0x289c94`..`0x289ecc`, `sysfs`) | Hardware eMMC/SD CID (`/sys/class/block/mmcblk*/device/cid`) & `/sys/class/block/loop*/loop/backing_file` | `drivers/mmc/core/{mmc,sd}.c` (`rom_stealth_get_mmc_cid`) per-UID 128-bit CID + `drivers/block/loop.c` (`rom_stealth_loop_backing`) filtering `/data/adb`, `magisk`, `kernelsu`, `bakasu`, `apatch`, `modules`, `stealth`. |
+| Cross-Profile Residue & Cloud Restore (Grab / Credolab / Tokopedia) | `AccountManager.getUserData`/`setUserData`, cross-app `ContentProvider` queries/calls, Google Auto Backup (`AppBackupUtils`), `/sdcard/Android/{media,obb}` & public storage leftovers | Per-profile `namespaceAccountKey`, `shouldBlockCrossAppProvider`, `AppBackupUtils` exclusion for `rom_stealth_ssaid_*` packages, and `sys_cfg_ctl` full swap (`ext_media`/`ext_obb`) + `deep-clean`. |

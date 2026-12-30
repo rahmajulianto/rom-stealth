@@ -2034,6 +2034,141 @@ static const JNINativeMethod gMethods[] = {"""
             dry_run=dry_run,
         ))
 
+    # 29. WifiManager.java: per-profile deterministic DhcpInfo (v39.5, Tokopedia PIPO)
+    if wm.is_file() and "public DhcpInfo getDhcpInfo()" in wm.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            wm,
+            "framework.WifiManager.getDhcpInfo",
+            "getSpoofedDhcpInfo",
+            [
+                (
+                    "aosp10..14-getDhcpInfo",
+                    "    public DhcpInfo getDhcpInfo() {\n        try {\n            return mService.getDhcpInfo();",
+                    "    public DhcpInfo getDhcpInfo() {\n        try {\n            return android.app.StealthProfileHook.getSpoofedDhcpInfo(mService.getDhcpInfo());",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/Tokopedia_PIPO_Dhcp_Power_v395.patch",
+        ))
+
+    # 30. PowerProfile.java: per-profile battery.capacity mAh (v39.5, Tokopedia PIPO)
+    pp = fwb / "core/java/com/android/internal/os/PowerProfile.java"
+    if pp.is_file():
+        res.append(apply_anchor_variants(
+            pp,
+            "framework.PowerProfile.getAveragePowerOrDefault",
+            "getSpoofedBatteryCapacityMah",
+            [
+                (
+                    "aosp10..14-getAveragePowerOrDefault",
+                    "    public double getAveragePowerOrDefault(String type, double defaultValue) {\n        if (sPowerItemMap.containsKey(type)) {",
+                    "    public double getAveragePowerOrDefault(String type, double defaultValue) {\n        if (POWER_BATTERY_CAPACITY.equals(type)) {\n            double sc = android.app.StealthProfileHook.getSpoofedBatteryCapacityMah();\n            if (sc > 0.0) return sc;\n        }\n        if (sPowerItemMap.containsKey(type)) {",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/Tokopedia_PIPO_Dhcp_Power_v395.patch",
+        ))
+        res.append(apply_anchor_variants(
+            pp,
+            "framework.PowerProfile.getAveragePower",
+            "    public double getAveragePower(String type, int level) {\n        if (POWER_BATTERY_CAPACITY.equals(type))",
+            [
+                (
+                    "aosp10..14-getAveragePower-level",
+                    "    public double getAveragePower(String type, int level) {\n        if (sPowerItemMap.containsKey(type)) {",
+                    "    public double getAveragePower(String type, int level) {\n        if (POWER_BATTERY_CAPACITY.equals(type)) {\n            double sc = android.app.StealthProfileHook.getSpoofedBatteryCapacityMah();\n            if (sc > 0.0) return sc;\n        }\n        if (sPowerItemMap.containsKey(type)) {",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/Tokopedia_PIPO_Dhcp_Power_v395.patch",
+        ))
+
+    # 31. BatteryManager.java: align BATTERY_PROPERTY_CHARGE_COUNTER with spoofed capacity (v39.5)
+    bm = fwb / "core/java/android/os/BatteryManager.java"
+    if bm.is_file():
+        res.append(apply_anchor_variants(
+            bm,
+            "framework.BatteryManager.charge_counter",
+            "adjustBatteryChargeCounter",
+            [
+                (
+                    "aosp10..14-getIntProperty",
+                    "        if (value == Long.MIN_VALUE) {\n            return Integer.MIN_VALUE;\n        }\n\n        return (int) value;",
+                    "        if (value == Long.MIN_VALUE) {\n            return Integer.MIN_VALUE;\n        }\n\n        if (id == BATTERY_PROPERTY_CHARGE_COUNTER) {\n            return android.app.StealthProfileHook.adjustBatteryChargeCounter((int) value);\n        }\n        return (int) value;",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/Tokopedia_PIPO_Dhcp_Power_v395.patch",
+        ))
+
+    # 32. AccountManager.java: per-profile getUserData / setUserData key namespacing (v39.6)
+    if am.is_file():
+        am_txt = am.read_text(encoding="utf-8", errors="ignore")
+        if "mService.getUserData(account, key)" in am_txt or "namespaceAccountKey" in am_txt:
+            res.append(apply_anchor_variants(
+                am,
+                "framework.AccountManager.getUserData",
+                "mService.getUserData(account, rsKey)",
+                [
+                    (
+                        "aosp10..14-getUserData",
+                        "            return mService.getUserData(account, key);",
+                        "            final String rsKey = android.app.StealthProfileHook.namespaceAccountKey(account, key);\n            return mService.getUserData(account, rsKey);",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/Grab_Credolab_MultiProfile_v396.patch",
+            ))
+        if "mService.setUserData(account, key, value)" in am_txt or "mService.setUserData(account, rsKey, value)" in am_txt:
+            res.append(apply_anchor_variants(
+                am,
+                "framework.AccountManager.setUserData",
+                "mService.setUserData(account, rsKey, value)",
+                [
+                    (
+                        "aosp10..14-setUserData",
+                        "            mService.setUserData(account, key, value);",
+                        "            final String rsKey = android.app.StealthProfileHook.namespaceAccountKey(account, key);\n            mService.setUserData(account, rsKey, value);",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/Grab_Credolab_MultiProfile_v396.patch",
+            ))
+
+    # 33. ContentResolver.java: block cross-app ContentProvider tracking for enrolled profiles (v39.6)
+    if cr.is_file():
+        cr_txt = cr.read_text(encoding="utf-8", errors="ignore")
+        if "maybeSpoofGsfCursor(uri, queryArgs)" in cr_txt:
+            res.append(apply_anchor_variants(
+                cr,
+                "framework.ContentResolver.cross_app_query",
+                "shouldBlockCrossAppProvider(uri.getAuthority())",
+                [
+                    (
+                        "aosp10..14-query-cross-app-block",
+                        "        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;",
+                        "        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n        if (stealthGsf != null) return stealthGsf;\n        if (android.app.StealthProfileHook.shouldBlockCrossAppProvider(uri.getAuthority())) {\n            return null;\n        }",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/Grab_Credolab_MultiProfile_v396.patch",
+            ))
+        if 'Preconditions.checkNotNull(authority, "authority");' in cr_txt:
+            res.append(apply_anchor_variants(
+                cr,
+                "framework.ContentResolver.cross_app_call",
+                "shouldBlockCrossAppProvider(authority)",
+                [
+                    (
+                        "aosp10..14-call-cross-app-block",
+                        '        Preconditions.checkNotNull(authority, "authority");\n        Preconditions.checkNotNull(method, "method");',
+                        '        Preconditions.checkNotNull(authority, "authority");\n        Preconditions.checkNotNull(method, "method");\n        if (android.app.StealthProfileHook.shouldBlockCrossAppProvider(authority)) {\n            return null;\n        }',
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/Grab_Credolab_MultiProfile_v396.patch",
+            ))
+
     return res
 
 
@@ -2170,4 +2305,21 @@ def audit_framework(env: AospEnvironment) -> List[PatchResult]:
             res.append(PatchResult("keystore.service.no_gms_attest_block", str(ks_svc), "FAIL", "Legacy KM_ERROR_UNIMPLEMENTED wrapper still present"))
         else:
             res.append(PatchResult("keystore.service.no_gms_attest_block", str(ks_svc), "OK", "Clean stock attestation_id error handling"))
+
+    if wm.is_file() and "public DhcpInfo getDhcpInfo()" in wm.read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(wm, "framework.WifiManager.getDhcpInfo", "getSpoofedDhcpInfo"))
+    pp = fwb / "core/java/com/android/internal/os/PowerProfile.java"
+    if pp.is_file():
+        res.append(audit_marker(pp, "framework.PowerProfile.battery_capacity", "getSpoofedBatteryCapacityMah"))
+    bm = fwb / "core/java/android/os/BatteryManager.java"
+    if bm.is_file():
+        res.append(audit_marker(bm, "framework.BatteryManager.charge_counter", "adjustBatteryChargeCounter"))
+    am = fwb / "core/java/android/accounts/AccountManager.java"
+    if am.is_file():
+        am_txt = am.read_text(encoding="utf-8", errors="ignore")
+        if "getUserData(" in am_txt:
+            res.append(audit_marker(am, "framework.AccountManager.user_data_ns", "namespaceAccountKey"))
+    cr = fwb / "core/java/android/content/ContentResolver.java"
+    if cr.is_file() and 'Preconditions.checkNotNull(authority, "authority");' in cr.read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(cr, "framework.ContentResolver.cross_app", "shouldBlockCrossAppProvider"))
     return res

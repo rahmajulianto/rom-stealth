@@ -1315,6 +1315,24 @@ def apply_services(env: AospEnvironment, dry_run: bool = False) -> List[PatchRes
                 dry_run=dry_run,
             ))
 
+    # 13. AppBackupUtils.java: exclude enrolled multi-profile apps from Google Auto Backup (v39.6)
+    abu = fwb / "services/backup/java/com/android/server/backup/utils/AppBackupUtils.java"
+    if abu.is_file():
+        res.append(apply_anchor_variants(
+            abu,
+            "services.AppBackupUtils.exclude_stealth",
+            "rom_stealth_ssaid_",
+            [
+                (
+                    "aosp10..14-appIsEligibleForBackup",
+                    "        if ((app.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) == 0) {\n            return false;\n        }\n\n        // 2. they run as a system-level uid",
+                    "        if ((app.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) == 0) {\n            return false;\n        }\n        // 1b. ROM Stealth: exclude multi-profile enrolled apps from Google Auto Backup\n        if (app.packageName != null && !UserHandle.isCore(app.uid)) {\n            try {\n                android.app.Application sysApp = android.app.ActivityThread.currentApplication();\n                if (sysApp != null) {\n                    String ssaid = android.provider.Settings.Secure.getString(\n                            sysApp.getContentResolver(), \"rom_stealth_ssaid_\" + app.packageName);\n                    if (ssaid != null && !ssaid.isEmpty()) {\n                        return false;\n                    }\n                }\n            } catch (Throwable ignored) {\n            }\n        }\n\n        // 2. they run as a system-level uid",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/Grab_Credolab_MultiProfile_v396.patch",
+        ))
+
     return res
 
 
@@ -1362,4 +1380,7 @@ def audit_services(env: AospEnvironment) -> List[PatchResult]:
         else:
             res.append(audit_marker(env.pms_filter_path, "services.PMS", "isCallerInRomStealthAppListLPr"))
             res.append(audit_marker(env.pms_filter_path, "services.PMS.PostResolutionFilter", "rom_stealth_post_resolution_filter"))
+    abu = fwb / "services/backup/java/com/android/server/backup/utils/AppBackupUtils.java"
+    if abu.is_file():
+        res.append(audit_marker(abu, "services.AppBackupUtils.exclude_stealth", "rom_stealth_ssaid_"))
     return res

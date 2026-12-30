@@ -244,6 +244,8 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         '\t    memcmp(path->dentry->d_parent->d_name.name, "local", 5) == 0) {\n'
         '\t\tstat->ino = 24;\n'
         '\t}\n'
+        '\tif (!ret && inode)\n'
+        '\t\tstat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);\n'
         '\treturn ret;'
     )
     res.append(apply_anchor_variants(
@@ -280,6 +282,21 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/fs_stat.c.patch",
     ))
+    if stat_c.is_file() and "stat->ino = 24;" in stat_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            stat_c,
+            "kernel.fs_stat.adjust_inode",
+            "rom_stealth_adjust_inode",
+            [
+                (
+                    "linux-4.4..6.12-vfs_getattr_nosec-adjust_inode",
+                    "\t\tstat->ino = 24;\n\t}\n\treturn ret;",
+                    "\t\tstat->ino = 24;\n\t}\n\tif (!ret && inode)\n\t\tstat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);\n\treturn ret;",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_stat.c.patch",
+        ))
     res.append(apply_anchor_variants(
         stat_c,
         "kernel.fs_stat.vfs_fstatat",
@@ -1192,6 +1209,163 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             dry_run=dry_run,
         ))
 
+    # 32. fs/namei.c: differential errno-oracle hardening for mknodat & unlinkat (v39.5, Tokopedia liboecsec_ov.so)
+    namei_c = kdir / "fs/namei.c"
+    if namei_c.is_file():
+        res.append(_add_include(namei_c, "kernel.fs_namei", "#include <linux/rom_stealth.h>", ["#include <linux/fs.h>", "#include <linux/namei.h>"], dry_run))
+        res.append(apply_anchor_variants(
+            namei_c,
+            "kernel.fs_namei.mknodat",
+            "rom_stealth_mknodat",
+            [
+                (
+                    "linux-4.4..5.10-mknodat",
+                    "\tdentry = user_path_create(dfd, filename, &path, lookup_flags);\n\tif (IS_ERR(dentry))\n\t\treturn PTR_ERR(dentry);",
+                    "\tdentry = user_path_create(dfd, filename, &path, lookup_flags);\n\tif (IS_ERR(dentry)) {\n\t\t/* rom_stealth_mknodat */\n\t\tif (PTR_ERR(dentry) == -EEXIST && rom_stealth_is_blocked_name(filename))\n\t\t\treturn -EACCES;\n\t\treturn PTR_ERR(dentry);\n\t}",
+                ),
+                (
+                    "linux-5.15..6.12-do_mknodat",
+                    "\tdentry = filename_create(dfd, name, &path, lookup_flags);\n\tif (IS_ERR(dentry)) {\n\t\terror = PTR_ERR(dentry);\n\t\tgoto out_putname;\n\t}",
+                    "\tdentry = filename_create(dfd, name, &path, lookup_flags);\n\tif (IS_ERR(dentry)) {\n\t\terror = PTR_ERR(dentry);\n\t\t/* rom_stealth_mknodat */\n\t\tif (error == -EEXIST && rom_stealth_is_blocked_kpath(name->name))\n\t\t\terror = -EACCES;\n\t\tgoto out_putname;\n\t}",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_namei.c.patch",
+        ))
+        namei_txt = namei_c.read_text(encoding="utf-8", errors="ignore")
+        unlink_check = (
+            "rom_stealth_is_blocked_kpath(name->name)"
+            if "do_unlinkat(int dfd, struct filename *name)" in namei_txt
+            else "rom_stealth_is_blocked_name(pathname)"
+        )
+        res.append(apply_anchor_variants(
+            namei_c,
+            "kernel.fs_namei.unlinkat",
+            "rom_stealth_unlinkat",
+            [
+                (
+                    "linux-4.4..6.12-do_unlinkat",
+                    "\t\tinode = dentry->d_inode;\n\t\tif (d_is_negative(dentry))\n\t\t\tgoto slashes;\n\t\tihold(inode);",
+                    f"\t\tinode = dentry->d_inode;\n\t\tif (d_is_negative(dentry))\n\t\t\tgoto slashes;\n\t\t/* rom_stealth_unlinkat */\n\t\tif ({unlink_check} ||\n\t\t    rom_stealth_is_hidden_app_inode(inode)) {{\n\t\t\tinode = NULL;\n\t\t\tgoto slashes;\n\t\t}}\n\t\tihold(inode);",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_namei.c.patch",
+        ))
+
+    # 33. fs/readdir.c & fs/proc/task_mmu.c: per-UID deterministic inode isolation (v39.5, libbd-install.so)
+    if rdir_c.is_file() and "buf->sb" in rdir_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            rdir_c,
+            "kernel.fs_readdir.adjust_inode",
+            "rom_stealth_adjust_inode",
+            [
+                (
+                    "linux-4.4..6.12-susfs-filldir-adjust_inode",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_readdir.c.patch",
+        ))
+        res.append(apply_anchor_variants(
+            rdir_c,
+            "kernel.fs_readdir.adjust_inode64",
+            "ino = rom_stealth_adjust_inode(buf->sb, ino);",
+            [
+                (
+                    "linux-4.4..6.12-susfs-filldir64-adjust_inode",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tino = rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_readdir.c.patch",
+        ))
+
+    if tmmu_c.is_file():
+        tmmu_txt = tmmu_c.read_text(encoding="utf-8", errors="ignore")
+        if "susfs_sus_kstat_spoof_show_map_vma" in tmmu_txt or "ino = inode->i_ino;" in tmmu_txt or "rom_stealth_adjust_inode" in tmmu_txt:
+            res.append(apply_anchor_variants(
+                tmmu_c,
+                "kernel.proc_maps.adjust_inode",
+                "rom_stealth_adjust_inode",
+                [
+                    (
+                        "linux-4.4..6.12-show_map_vma-susfs-adjust_inode",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif\n\t\tif (!is_rs_prop)\n\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);",
+                    ),
+                    (
+                        "linux-4.4..6.12-show_map_vma-adjust_inode",
+                        "\t\tdev = inode->i_sb->s_dev;\n\t\tino = inode->i_ino;",
+                        "\t\tdev = inode->i_sb->s_dev;\n\t\tino = rom_stealth_adjust_inode(inode->i_sb, inode->i_ino);",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/fs_proc_task_mmu.c.patch",
+            ))
+
+    # 34. drivers/mmc/core/mmc.c & sd.c: per-UID 128-bit eMMC/SD CID isolation (v39.6, Grab libpsec.so)
+    mmc_cid_replacement = (
+        "static ssize_t mmc_cid_show(struct device *dev, struct device_attribute *attr, char *buf)\n"
+        "{\n"
+        "\tstruct mmc_card *card = mmc_dev_to_card(dev);\n"
+        "\tu32 cid[4];\n\n"
+        "\tif (rom_stealth_get_mmc_cid(from_kuid(&init_user_ns, current_uid()), cid))\n"
+        "\t\treturn snprintf(buf, PAGE_SIZE, \"%08x%08x%08x%08x\\n\", cid[0], cid[1], cid[2], cid[3]);\n"
+        "\treturn snprintf(buf, PAGE_SIZE, \"%08x%08x%08x%08x\\n\", card->raw_cid[0], card->raw_cid[1],\n"
+        "\t\tcard->raw_cid[2], card->raw_cid[3]);\n"
+        "}\n"
+        "static DEVICE_ATTR(cid, S_IRUGO, mmc_cid_show, NULL);"
+    )
+    for rel_mmc, comp_mmc, ref_mmc in [
+        ("drivers/mmc/core/mmc.c", "kernel.mmc_cid", "drivers_mmc_core_mmc.c.patch"),
+        ("drivers/mmc/core/sd.c", "kernel.sd_cid", "drivers_mmc_core_sd.c.patch"),
+    ]:
+        mmc_p = kdir / rel_mmc
+        if mmc_p.is_file():
+            res.append(_add_include(mmc_p, comp_mmc, "#include <linux/cred.h>", ["#include <linux/slab.h>", "#include <linux/err.h>"], dry_run))
+            res.append(_add_include(mmc_p, comp_mmc, "#include <linux/rom_stealth.h>", ["#include <linux/cred.h>", "#include <linux/slab.h>"], dry_run))
+            res.append(apply_anchor_variants(
+                mmc_p,
+                comp_mmc,
+                "rom_stealth_get_mmc_cid",
+                [
+                    (
+                        "linux-4.4..6.12-mmc_dev_attr_cid",
+                        "MMC_DEV_ATTR(cid, \"%08x%08x%08x%08x\\n\", card->raw_cid[0], card->raw_cid[1],\n\tcard->raw_cid[2], card->raw_cid[3]);",
+                        mmc_cid_replacement,
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/{ref_mmc}",
+            ))
+
+    # 35. drivers/block/loop.c: hide suspicious loop backing_file paths (v39.6, Grab libpsec.so)
+    loop_c = kdir / "drivers/block/loop.c"
+    if loop_c.is_file():
+        res.append(apply_anchor_variants(
+            loop_c,
+            "kernel.loop_backing_file",
+            "rom_stealth_loop_backing",
+            [
+                (
+                    "linux-4.4..5.10-loop_attr_backing_file_show",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\tret = strlen(p);",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = strlen(p);",
+                ),
+                (
+                    "linux-5.15..6.12-loop_attr_backing_file_show-sysfs_emit",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\tret = sysfs_emit(buf, \"%s\\n\", p);",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = sysfs_emit(buf, \"%s\\n\", p);",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/drivers_block_loop.c.patch",
+        ))
+
     return res
 
 
@@ -1214,6 +1388,8 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.sprop_prctl", "rom_stealth_get_sprop_prctl"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.uptime_prctl", "rom_stealth_get_uptime_off_prctl"),
         audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.boottime_clock", "rom_stealth_get_boottime_off_for_clock"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.adjust_inode", "rom_stealth_adjust_inode"),
+        audit_marker(kdir / "mm/rom_stealth_prop.c", "kernel.core.mmc_cid", "rom_stealth_get_mmc_cid"),
         audit_marker(kdir / "mm/Makefile", "kernel.core", "rom_stealth_prop.o"),
         audit_marker(kdir / "security/selinux/ss/services.c", "kernel.selinux_oracle", 'strcmp(scontextp, "ksu")'),
         audit_marker(kdir / "security/selinux/selinuxfs.c", "kernel.selinux_seqno", "avd.seqno = 1U;"),
@@ -1257,5 +1433,22 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         res.append(audit_marker(kdir / "kernel/time/posix-timers.c", "kernel.posix_timers", "rom_stealth_get_boottime_off_for_clock"))
     if (kdir / "net/ipv4/tcp_ipv4.c").is_file():
         res.append(audit_marker(kdir / "net/ipv4/tcp_ipv4.c", "kernel.proc_net_tcp", "rom_stealth_hide_tcp4"))
+    if (kdir / "fs/namei.c").is_file():
+        res.append(audit_marker(kdir / "fs/namei.c", "kernel.fs_namei.mknodat", "rom_stealth_mknodat"))
+        res.append(audit_marker(kdir / "fs/namei.c", "kernel.fs_namei.unlinkat", "rom_stealth_unlinkat"))
+    if (kdir / "fs/stat.c").is_file():
+        res.append(audit_marker(kdir / "fs/stat.c", "kernel.fs_stat.adjust_inode", "rom_stealth_adjust_inode"))
+    if (kdir / "fs/readdir.c").is_file() and "buf->sb" in (kdir / "fs/readdir.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/readdir.c", "kernel.fs_readdir.adjust_inode", "rom_stealth_adjust_inode"))
+    if (kdir / "fs/proc/task_mmu.c").is_file():
+        tmmu_audit_txt = (kdir / "fs/proc/task_mmu.c").read_text(encoding="utf-8", errors="ignore")
+        if "susfs_sus_kstat_spoof_show_map_vma" in tmmu_audit_txt or "ino = inode->i_ino;" in tmmu_audit_txt or "rom_stealth_adjust_inode" in tmmu_audit_txt:
+            res.append(audit_marker(kdir / "fs/proc/task_mmu.c", "kernel.proc_maps.adjust_inode", "rom_stealth_adjust_inode"))
+    if (kdir / "drivers/mmc/core/mmc.c").is_file():
+        res.append(audit_marker(kdir / "drivers/mmc/core/mmc.c", "kernel.mmc_cid", "rom_stealth_get_mmc_cid"))
+    if (kdir / "drivers/mmc/core/sd.c").is_file():
+        res.append(audit_marker(kdir / "drivers/mmc/core/sd.c", "kernel.sd_cid", "rom_stealth_get_mmc_cid"))
+    if (kdir / "drivers/block/loop.c").is_file():
+        res.append(audit_marker(kdir / "drivers/block/loop.c", "kernel.loop_backing_file", "rom_stealth_loop_backing"))
 
     return res

@@ -2111,5 +2111,250 @@ class RomStealthTests(unittest.TestCase):
             self.assertEqual(s_aud["services.TelephonyRegistry.stealth_cell_suppress"], "OK")
 
 
+    def test_v39_5_and_v39_6_tokopedia_grab_multiprofile_hooks(self):
+        """Verify v39.5 (Tokopedia) and v39.6 (Grab/Credolab/Multi-Profile) auto-patcher hooks, idempotency, and audit."""
+        def _w(p: Path, txt: str) -> None:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(txt, encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kdir = root / "kernel/xiaomi/sdm660"
+            fwb = root / "frameworks/base"
+
+            # Minimal kernel tree with v39.5/v39.6 targets
+            _w(kdir / "Makefile", "VERSION = 4\nPATCHLEVEL = 4\nSUBLEVEL = 247\n")
+            _w(kdir / "mm/Makefile", "obj-y += util.o\n")
+            _w(kdir / "fs/namei.c", (
+                "#include <linux/fs.h>\n"
+                "#include <linux/namei.h>\n"
+                "SYSCALL_DEFINE4(mknodat, int, dfd, const char __user *, filename, umode_t, mode, unsigned, dev)\n{\n"
+                "\tdentry = user_path_create(dfd, filename, &path, lookup_flags);\n"
+                "\tif (IS_ERR(dentry))\n"
+                "\t\treturn PTR_ERR(dentry);\n"
+                "\treturn 0;\n}\n"
+                "static long do_unlinkat(int dfd, const char __user *pathname)\n{\n"
+                "\t\tinode = dentry->d_inode;\n"
+                "\t\tif (d_is_negative(dentry))\n"
+                "\t\t\tgoto slashes;\n"
+                "\t\tihold(inode);\n"
+                "slashes:\n\treturn 0;\n}\n"
+            ))
+            _w(kdir / "fs/stat.c", (
+                "#include <linux/fs.h>\n"
+                "int vfs_getattr_nosec(struct path *path, struct kstat *stat)\n{\n"
+                "\tstruct inode *inode = d_backing_inode(path->dentry);\n\n"
+                "\tif (inode->i_op->getattr)\n"
+                "\t\treturn inode->i_op->getattr(path->mnt, path->dentry, stat);\n\n"
+                "\tgeneric_fillattr(inode, stat);\n\treturn 0;\n}\n"
+            ))
+            _w(kdir / "fs/readdir.c", (
+                "#include <linux/fs.h>\n"
+                "static int filldir(struct dir_context *ctx, const char *name, int namlen, loff_t offset, u64 ino, unsigned int d_type)\n{\n"
+                "\tstruct getdents_callback *buf = container_of(ctx, struct getdents_callback, ctx);\n"
+                "\t(void)buf->sb;\n"
+                "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n"
+                "\tdirent = buf->current_dir;\n"
+                "\tif (__put_user(d_ino, &dirent->d_ino))\n\t\tgoto efault;\n"
+                "efault:\n\treturn 0;\n}\n"
+                "static int filldir64(struct dir_context *ctx, const char *name, int namlen, loff_t offset, u64 ino, unsigned int d_type)\n{\n"
+                "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n"
+                "\tdirent = buf->current_dir;\n"
+                "\tif (__put_user(ino, &dirent->d_ino))\n\t\tgoto efault;\n"
+                "efault:\n\treturn 0;\n}\n"
+            ))
+            _w(kdir / "fs/proc/task_mmu.c", (
+                "#include <linux/mm.h>\n"
+                "static void show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid)\n{\n"
+                "\tif (file) {\n"
+                "\t\tstruct inode *inode = file_inode(vma->vm_file);\n"
+                "\t\tdev = inode->i_sb->s_dev;\n"
+                "\t\tino = inode->i_ino;\n"
+                "\t}\n}\n"
+            ))
+            _w(kdir / "drivers/mmc/core/mmc.c", (
+                "#include <linux/slab.h>\n"
+                'MMC_DEV_ATTR(cid, "%08x%08x%08x%08x\\n", card->raw_cid[0], card->raw_cid[1],\n'
+                "\tcard->raw_cid[2], card->raw_cid[3]);\n"
+            ))
+            _w(kdir / "drivers/mmc/core/sd.c", (
+                "#include <linux/slab.h>\n"
+                'MMC_DEV_ATTR(cid, "%08x%08x%08x%08x\\n", card->raw_cid[0], card->raw_cid[1],\n'
+                "\tcard->raw_cid[2], card->raw_cid[3]);\n"
+            ))
+            _w(kdir / "drivers/block/loop.c", (
+                "static ssize_t loop_attr_backing_file_show(struct loop_device *lo, char *buf)\n{\n"
+                "\tif (IS_ERR_OR_NULL(p))\n"
+                "\t\tret = PTR_ERR(p);\n"
+                "\telse {\n"
+                "\t\tret = strlen(p);\n"
+                "\t}\n\treturn ret;\n}\n"
+            ))
+
+            # Minimal framework/services targets for v39.5/v39.6
+            _w(fwb / "wifi/java/android/net/wifi/WifiManager.java", (
+                "public class WifiManager {\n"
+                "    public DhcpInfo getDhcpInfo() {\n"
+                "        try {\n"
+                "            return mService.getDhcpInfo();\n"
+                "        } catch (RemoteException e) { throw e.rethrowFromSystemServer(); }\n"
+                "    }\n}\n"
+            ))
+            _w(fwb / "core/java/com/android/internal/os/PowerProfile.java", (
+                "public class PowerProfile {\n"
+                "    public double getAveragePowerOrDefault(String type, double defaultValue) {\n"
+                "        if (sPowerItemMap.containsKey(type)) { return 0; }\n"
+                "        return defaultValue;\n    }\n"
+                "    public double getAveragePower(String type, int level) {\n"
+                "        if (sPowerItemMap.containsKey(type)) { return 0; }\n"
+                "        return 0;\n    }\n}\n"
+            ))
+            _w(fwb / "core/java/android/os/BatteryManager.java", (
+                "public class BatteryManager {\n"
+                "    public int getIntProperty(int id) {\n"
+                "        long value = 0;\n"
+                "        if (value == Long.MIN_VALUE) {\n"
+                "            return Integer.MIN_VALUE;\n"
+                "        }\n\n"
+                "        return (int) value;\n    }\n}\n"
+            ))
+            _w(fwb / "core/java/android/accounts/AccountManager.java", (
+                "public class AccountManager {\n"
+                "    public String getUserData(final Account account, final String key) {\n"
+                "        try {\n"
+                "            return mService.getUserData(account, key);\n"
+                "        } catch (RemoteException e) { throw e.rethrowFromSystemServer(); }\n"
+                "    }\n"
+                "    public void setUserData(final Account account, final String key, final String value) {\n"
+                "        try {\n"
+                "            mService.setUserData(account, key, value);\n"
+                "        } catch (RemoteException e) { throw e.rethrowFromSystemServer(); }\n"
+                "    }\n}\n"
+            ))
+            _w(fwb / "core/java/android/content/ContentResolver.java", (
+                "public abstract class ContentResolver {\n"
+                "    public Cursor query(Uri uri, String[] proj, Bundle queryArgs, CancellationSignal cs) {\n"
+                "        Cursor stealthGsf = android.app.StealthProfileHook.maybeSpoofGsfCursor(uri, queryArgs);\n"
+                "        if (stealthGsf != null) return stealthGsf;\n"
+                "        return null;\n    }\n"
+                "    public Bundle call(String authority, String method, String arg, Bundle extras) {\n"
+                '        Preconditions.checkNotNull(authority, "authority");\n'
+                '        Preconditions.checkNotNull(method, "method");\n'
+                "        return null;\n    }\n}\n"
+            ))
+            _w(fwb / "services/backup/java/com/android/server/backup/utils/AppBackupUtils.java", (
+                "public class AppBackupUtils {\n"
+                "    public static boolean appIsEligibleForBackup(ApplicationInfo app) {\n"
+                "        if ((app.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) == 0) {\n"
+                "            return false;\n"
+                "        }\n\n"
+                "        // 2. they run as a system-level uid\n"
+                "        return true;\n    }\n}\n"
+            ))
+
+            env = detect_aosp_env(root, kernel_dir=kdir)
+            k_res = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            for comp in (
+                "kernel.fs_namei.mknodat",
+                "kernel.fs_namei.unlinkat",
+                "kernel.fs_stat.tmp_inode",
+                "kernel.fs_readdir.adjust_inode",
+                "kernel.fs_readdir.adjust_inode64",
+                "kernel.proc_maps.adjust_inode",
+                "kernel.mmc_cid",
+                "kernel.sd_cid",
+                "kernel.loop_backing_file",
+            ):
+                self.assertEqual(k_res.get(comp), "APPLIED", f"{comp} -> {k_res.get(comp)}")
+
+            # Idempotency pass
+            k_res2 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            for comp in (
+                "kernel.fs_namei.mknodat",
+                "kernel.fs_namei.unlinkat",
+                "kernel.fs_stat.adjust_inode",
+                "kernel.fs_readdir.adjust_inode",
+                "kernel.fs_readdir.adjust_inode64",
+                "kernel.proc_maps.adjust_inode",
+                "kernel.mmc_cid",
+                "kernel.sd_cid",
+                "kernel.loop_backing_file",
+            ):
+                self.assertEqual(k_res2.get(comp), "ALREADY", f"idempotent {comp} -> {k_res2.get(comp)}")
+
+            ka = {r.component: r.status for r in audit_kernel(env)}
+            for comp in (
+                "kernel.core.adjust_inode",
+                "kernel.core.mmc_cid",
+                "kernel.fs_namei.mknodat",
+                "kernel.fs_namei.unlinkat",
+                "kernel.fs_stat.adjust_inode",
+                "kernel.fs_readdir.adjust_inode",
+                "kernel.proc_maps.adjust_inode",
+                "kernel.mmc_cid",
+                "kernel.sd_cid",
+                "kernel.loop_backing_file",
+            ):
+                self.assertEqual(ka.get(comp), "OK", f"audit {comp} -> {ka.get(comp)}")
+
+            fw_res = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            for comp in (
+                "framework.WifiManager.getDhcpInfo",
+                "framework.PowerProfile.getAveragePowerOrDefault",
+                "framework.PowerProfile.getAveragePower",
+                "framework.BatteryManager.charge_counter",
+                "framework.AccountManager.getUserData",
+                "framework.AccountManager.setUserData",
+                "framework.ContentResolver.cross_app_query",
+                "framework.ContentResolver.cross_app_call",
+            ):
+                self.assertEqual(fw_res.get(comp), "APPLIED", f"{comp} -> {fw_res.get(comp)}")
+
+            fw_res2 = {r.component: r.status for r in apply_framework(env, dry_run=False)}
+            for comp in (
+                "framework.WifiManager.getDhcpInfo",
+                "framework.PowerProfile.getAveragePowerOrDefault",
+                "framework.PowerProfile.getAveragePower",
+                "framework.BatteryManager.charge_counter",
+                "framework.AccountManager.getUserData",
+                "framework.AccountManager.setUserData",
+                "framework.ContentResolver.cross_app_query",
+                "framework.ContentResolver.cross_app_call",
+            ):
+                self.assertEqual(fw_res2.get(comp), "ALREADY", f"idempotent {comp} -> {fw_res2.get(comp)}")
+
+            fwa = {r.component: r.status for r in audit_framework(env)}
+            for comp in (
+                "framework.WifiManager.getDhcpInfo",
+                "framework.PowerProfile.battery_capacity",
+                "framework.BatteryManager.charge_counter",
+                "framework.AccountManager.user_data_ns",
+                "framework.ContentResolver.cross_app",
+            ):
+                self.assertEqual(fwa.get(comp), "OK", f"audit {comp} -> {fwa.get(comp)}")
+
+            svc_res = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            self.assertEqual(svc_res.get("services.AppBackupUtils.exclude_stealth"), "APPLIED")
+            svc_res2 = {r.component: r.status for r in apply_services(env, dry_run=False)}
+            self.assertEqual(svc_res2.get("services.AppBackupUtils.exclude_stealth"), "ALREADY")
+            svca = {r.component: r.status for r in audit_services(env)}
+            self.assertEqual(svca.get("services.AppBackupUtils.exclude_stealth"), "OK")
+
+        # Verify shipped Java hook and native/sys_cfg_ctl invariants
+        hook_java = (REPO_ROOT / "userspace/framework/StealthProfileHook.java").read_text(encoding="utf-8")
+        for sym in (
+            "getSpoofedDhcpInfo",
+            "getSpoofedBatteryCapacityMah",
+            "adjustBatteryChargeCounter",
+            "namespaceAccountKey",
+            "shouldBlockCrossAppProvider",
+        ):
+            self.assertIn(sym, hook_java, f"Missing {sym} in StealthProfileHook.java")
+
+        ctl = (REPO_ROOT / "native/sys_cfg_ctl").read_text(encoding="utf-8")
+        for sym in ("cmd_deep_clean", "ext_media", "ext_obb", "deep-clean"):
+            self.assertIn(sym, ctl, f"Missing {sym} in native/sys_cfg_ctl")
+        self.assertNotIn('$BASE/apps/', ctl, "Regressed $BASE bug in sys_cfg_ctl")
+
 if __name__ == "__main__":
     unittest.main()
