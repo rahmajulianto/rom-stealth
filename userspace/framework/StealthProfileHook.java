@@ -343,8 +343,7 @@ public final class StealthProfileHook {
     }
 
     public static String getSpoofedDrmPropertyString(String propertyName, String orig) {
-        if (!sEnrolled || propertyName == null) return orig;
-        if ("securityLevel".equals(propertyName)) return "L1";
+        // Preserve native AMediaDrm parity (do not override securityLevel to L1 when NDK returns L3).
         return orig;
     }
 
@@ -1407,7 +1406,7 @@ public final class StealthProfileHook {
         }
         if (sHideApplist && !pkg.equals(sActivePkg) &&
             (pkg.contains("stealthprofiles") || pkg.contains("magisk") ||
-             pkg.contains("resukisu") || pkg.contains("bakasu") ||
+             pkg.contains("resukisu") || pkg.contains("bakasu") || pkg.contains("finasu") || "me.yuki.fina".equals(pkg) || "me.yuki.fina.pr".equals(pkg) ||
              pkg.contains("lsposed") || pkg.contains("xposed") ||
              android.os.RomStealth.isDefaultHiddenMockPackage(pkg))) {
             pi.packageName = "com.android.hidden";

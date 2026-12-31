@@ -1104,6 +1104,7 @@ static bool is_blocked_stealth_path(const char *p) {
         strncmp(p, "/dev/", 5) == 0 || strncmp(p, "/sdcard/", 8) == 0 ||
         strncmp(p, "/storage/", 9) == 0) {
         if (str_contains_ci(p, "magisk") || str_contains_ci(p, "kernelsu") ||
+            str_contains_ci(p, "finasu") || str_contains_ci(p, "folkzygisk") ||
             str_contains_ci(p, "apatch") || str_contains_ci(p, "lsposed") ||
             str_contains_ci(p, "edxposed") || str_contains_ci(p, "frida") ||
             str_contains_ci(p, "xposed") || str_contains_ci(p, "rootcloak") ||

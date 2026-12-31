@@ -1,13 +1,26 @@
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index f3bb501d..b1a66863 100644
+index b1a66863..ac321c62 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
-@@ -399,6 +399,8 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid)
- #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
- 		susfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);
- #endif
-+		if (!is_rs_prop)
-+			ino = rom_stealth_adjust_inode(inode->i_sb, ino);
- 	}
+@@ -842,6 +842,21 @@ skip_sus_map_walk:
+ 			   vma_mmu_pagesize(vma) >> 10);
  
- 	/* We don't show the stack guard page in /proc/maps */
+ 
++	if (!rollup_mode && vma->vm_file &&
++	    (vma->vm_flags & (VM_EXEC | VM_WRITE)) == VM_EXEC &&
++	    mss->anonymous > 0 && mss->anonymous <= (16UL << 10) &&
++	    from_kuid(&init_user_ns, current_uid()) >= 10000U) {
++		const struct qstr *qn = &vma->vm_file->f_path.dentry->d_name;
++		if (qn->len == 11 && memcmp(qn->name, "webview.apk", 11) == 0) {
++			unsigned long adj = mss->anonymous;
++			mss->anonymous = 0;
++			if (mss->private_dirty >= adj) {
++				mss->private_dirty -= adj;
++				mss->private_clean += adj;
++			}
++		}
++	}
++
+ 	if (!rollup_mode || last_vma)
+ 		seq_printf(m,
+ 			   "Rss:            %8lu kB\n"

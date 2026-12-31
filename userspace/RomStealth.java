@@ -62,6 +62,16 @@ public final class RomStealth {
     public static final String PERF_MODE_BALANCE = "balance";
     public static final String PERF_MODE_GARAP = "garap";
 
+    /** Global uptime spoof mode in Settings.Global ("off", "random", or "custom"). */
+    public static final String KEY_UPTIME_MODE = "rom_stealth_uptime_mode";
+    /** Global uptime offset in seconds in Settings.Global (0 = real uptime). */
+    public static final String KEY_UPTIME_OFFSET_SEC = "rom_stealth_uptime_offset_sec";
+    /** Persistent property mirror synced to /proc/stealth_uid_map global_uptime:<sec>. */
+    public static final String PROP_UPTIME_OFFSET = "persist.sys.rom_stealth.uptime_off";
+    public static final String UPTIME_MODE_OFF = "off";
+    public static final String UPTIME_MODE_RANDOM = "random";
+    public static final String UPTIME_MODE_CUSTOM = "custom";
+
     public static final String BAKASU_MANAGER_PKG = "com.resukisu.resukisu";
 
     private static final Set<String> DEFAULT_HIDDEN_PACKAGES = Collections.unmodifiableSet(
@@ -69,6 +79,8 @@ public final class RomStealth {
                     // Root managers & stealth controller
                     BAKASU_MANAGER_PKG,
                     "org.bakasu.bakasu",
+                    "me.yuki.fina",
+                    "me.yuki.fina.pr",
                     "com.android.stealthprofiles",
                     "me.weishu.kernelsu",
                     "com.rifsxd.ksunext",
@@ -242,6 +254,8 @@ public final class RomStealth {
             new HashSet<>(Arrays.asList(
                     BAKASU_MANAGER_PKG,
                     "org.bakasu.bakasu",
+                    "me.yuki.fina",
+                    "me.yuki.fina.pr",
                     "org.omnirom.omnistyle",
                     "org.lineageos.settings.doze",
                     "com.android.theme.nadclear.system",

@@ -1,11 +1,15 @@
 {
   "notes": "Single source of truth for DEFAULT_HIDDEN_PACKAGES in RomStealth.java. Launcher-visible apps like default cameras (org.lineageos.snap) and detector apps are intentionally excluded to avoid PackageManager vs Launcher/role enumerator contradictions.",
   "always_hidden_root_managers": [
-    "com.resukisu.resukisu"
+    "com.resukisu.resukisu",
+    "me.yuki.fina",
+    "me.yuki.fina.pr"
   ],
   "default_hidden_packages": [
     "com.resukisu.resukisu",
     "org.bakasu.bakasu",
+    "me.yuki.fina.pr",
+    "me.yuki.fina",
     "com.android.stealthprofiles",
     "me.weishu.kernelsu",
     "com.rifsxd.ksunext",

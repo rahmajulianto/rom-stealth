@@ -154,6 +154,11 @@
             android:summary="@string/rom_stealth_auto_adb_summary"
             android:defaultValue="true" />
 
+        <Preference
+            android:key="stealth_uptime_change"
+            android:title="@string/rom_stealth_uptime_change_title"
+            android:summary="@string/rom_stealth_uptime_change_summary" />
+
         <SwitchPreference
             android:key="stealth_stay_awake"
             android:title="@string/rom_stealth_stay_awake_title"

@@ -377,6 +377,8 @@ bool rom_stealth_is_hidden_map_file(struct file *file)
 		    strnstr(d->d_name.name, "stealth_prop", d->d_name.len) ||
 		    strnstr(d->d_name.name, "android_prop_compat", d->d_name.len) ||
 		    strnstr(d->d_name.name, "bakasu", d->d_name.len) ||
+		    strnstr(d->d_name.name, "finasu", d->d_name.len) ||
+		    strnstr(d->d_name.name, "folkzygisk", d->d_name.len) ||
 		    strnstr(d->d_name.name, "kernelsu", d->d_name.len) ||
 		    strnstr(d->d_name.name, "susfs", d->d_name.len) ||
 		    strnstr(d->d_name.name, "zygisk", d->d_name.len) ||
@@ -749,7 +751,7 @@ static bool rs_resolve_prop_override(const char *pname, const char *cur_val,
 	if (strcmp(pname, "persist.sys.usb.config") == 0 ||
 	    strcmp(pname, "sys.usb.config") == 0 ||
 	    strcmp(pname, "sys.usb.state") == 0) {
-		if (strstr(cur_val, "adb") != NULL) {
+		if (strstr(cur_val, "adb") != NULL || strcmp(cur_val, "none") == 0 || cur_val[0] == '\0') {
 			rs_strcopy(ov_out, "mtp", ov_max);
 			return true;
 		}
@@ -2041,6 +2043,8 @@ bool rom_stealth_get_mmc_cid(u32 uid, u32 out_cid[4])
 EXPORT_SYMBOL(rom_stealth_get_mmc_cid);
 
 
+static u64 g_global_uptime_off;
+
 bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 {
 	unsigned long flags;
@@ -2054,6 +2058,10 @@ bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 			found = true;
 			break;
 		}
+	}
+	if (!found && g_global_uptime_off > 0) {
+		*out = g_global_uptime_off;
+		found = true;
 	}
 	spin_unlock_irqrestore(&stealth_lock, flags);
 	return found;
@@ -2228,7 +2236,7 @@ static bool rs_has_dirty_token(const char *s)
 {
 	static const char * const bad[] = {
 		"dirty", "lineage", "nad", "nusantara", "crdroid", "evolution",
-		"derp", "custom", "ksu", "bakasu", "sukisu", "apatch", "magisk",
+		"derp", "custom", "ksu", "bakasu", "finasu", "sukisu", "apatch", "magisk",
 		"labubu", "serverhive", "unofficial", "eng", "+",
 	};
 	size_t i;
@@ -2390,6 +2398,21 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		spin_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
+	if (strncmp(kbuf, "global_uptime:", 14) == 0) {
+		u64 gu = 0;
+		char *p = kbuf + 14;
+		size_t plen = strlen(p);
+		while (plen > 0 && (p[plen - 1] == '\n' || p[plen - 1] == '\r' || p[plen - 1] == ' '))
+			p[--plen] = '\0';
+		if (plen == 0 || kstrtou64(p, 10, &gu) != 0)
+			return -EINVAL;
+		if (gu > 315360000ULL)
+			gu = 315360000ULL;
+		spin_lock_irqsave(&stealth_lock, flags);
+		g_global_uptime_off = gu;
+		spin_unlock_irqrestore(&stealth_lock, flags);
+		return count;
+	}
 	if (strncmp(kbuf, "hide_dev:", 9) == 0 ||
 	    strncmp(kbuf, "hide_al:", 8) == 0 ||
 	    strncmp(kbuf, "strict_al:", 10) == 0 ||
@@ -2506,6 +2529,8 @@ static int stealth_uid_map_show(struct seq_file *m, void *v)
 	if (cur_uid() != 0 && cur_uid() != 1000)
 		return -EACCES;
 	spin_lock_irqsave(&stealth_lock, flags);
+	if (g_global_uptime_off > 0)
+		seq_printf(m, "global_uptime:%llu\n", g_global_uptime_off);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used) {
 			seq_printf(m, "%u|%s|%s|%s|%llu|%u|%s|%u\n",
@@ -2603,6 +2628,8 @@ bool rom_stealth_is_hidden_unix_name(const char *name, int len)
 	    strstr(tmp, "magisk") ||
 	    strstr(tmp, "kernelsu") ||
 	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "finasu") ||
+	    strstr(tmp, "folkzygisk") ||
 	    strstr(tmp, "susfs") ||
 	    strstr(tmp, "frida") ||
 	    strstr(tmp, "linjector") ||
@@ -2641,6 +2668,8 @@ bool rom_stealth_is_suspicious_selinux_label(const char *buf, size_t len)
 	    strstr(tmp, "ksu") ||
 	    strstr(tmp, "magisk") ||
 	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "finasu") ||
+	    strstr(tmp, "folkzygisk") ||
 	    strstr(tmp, "susfs") ||
 	    strstr(tmp, "adb_data"))
 		return true;
@@ -2674,6 +2703,8 @@ ssize_t rom_stealth_sanitize_proc_attr(const char *attr_name, char *buf, ssize_t
 	if (strstr(tmp, "ksu") ||
 	    strstr(tmp, "magisk") ||
 	    strstr(tmp, "bakasu") ||
+	    strstr(tmp, "finasu") ||
+	    strstr(tmp, "folkzygisk") ||
 	    strstr(tmp, "sys_cfg_sync") ||
 	    strstr(tmp, ":su:")) {
 		if (strcmp(attr_name, "prev") == 0)

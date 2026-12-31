@@ -2356,5 +2356,131 @@ class RomStealthTests(unittest.TestCase):
             self.assertIn(sym, ctl, f"Missing {sym} in native/sys_cfg_ctl")
         self.assertNotIn('$BASE/apps/', ctl, "Regressed $BASE bug in sys_cfg_ctl")
 
+    def test_v39_9_finasu_duck_hardening_and_uptime_change(self):
+        """Verify v39.9 FinaSU Duck Detector 0/0 hardening and Global + Per-App Uptime Change."""
+        prop_c = (REPO_ROOT / "kernel/rom_stealth_prop.c").read_text(encoding="utf-8")
+        prop_c2 = (REPO_ROOT / "kernel/common/mm/rom_stealth_prop.c").read_text(encoding="utf-8")
+        self.assertEqual(prop_c, prop_c2, "kernel/rom_stealth_prop.c out of sync with kernel/common/mm/")
+        for sym in ("g_global_uptime_off", "global_uptime:", "finasu", "folkzygisk"):
+            self.assertIn(sym, prop_c, f"Missing {sym} in rom_stealth_prop.c")
+        self.assertIn('strcmp(cur_val, "none") == 0', prop_c)
+
+        cfg = json.loads((REPO_ROOT / "config/default_hidden_packages.json").read_text(encoding="utf-8"))
+        self.assertIn("me.yuki.fina", cfg["always_hidden_root_managers"])
+        self.assertIn("me.yuki.fina", cfg["default_hidden_packages"])
+        for rel in ("userspace/RomStealth.java", "userspace/framework/RomStealth.java"):
+            rj = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for sym in ('"me.yuki.fina"', "KEY_UPTIME_MODE", "KEY_UPTIME_OFFSET_SEC", "PROP_UPTIME_OFFSET"):
+                self.assertIn(sym, rj)
+
+        hook_java = (REPO_ROOT / "userspace/framework/StealthProfileHook.java").read_text(encoding="utf-8")
+        self.assertNotIn('if ("securityLevel".equals(propertyName)) return "L1";', hook_java)
+        self.assertIn('pkg.contains("finasu")', hook_java)
+
+        sync_sh = (REPO_ROOT / "native/sys_cfg_sync").read_text(encoding="utf-8")
+        for sym in ("me.yuki.fina", "sync_global_uptime_boot", "persist.sys.rom_stealth.uptime_off"):
+            self.assertIn(sym, sync_sh)
+
+        ctl_sh = (REPO_ROOT / "native/sys_cfg_ctl").read_text(encoding="utf-8")
+        for sym in ("me.yuki.fina", "cmd_set_uptime", "cmd_set_global_uptime", "cmd_get_global_uptime", "set-uptime)"):
+            self.assertIn(sym, ctl_sh)
+
+        lib_c = (REPO_ROOT / "native/libstealth_prop.c").read_text(encoding="utf-8")
+        self.assertIn('str_contains_ci(p, "finasu")', lib_c)
+        self.assertIn('str_contains_ci(p, "folkzygisk")', lib_c)
+
+        ui_ctrl = (REPO_ROOT / "userspace/md3_settings/RomStealthUiController.java").read_text(encoding="utf-8")
+        for sym in ("Uptime Change", "showMd3UptimeDialog", "KEY_UPTIME_MODE", "PROP_UPTIME_OFFSET"):
+            self.assertIn(sym, ui_ctrl)
+
+        sp_act = (REPO_ROOT / "app/StealthProfiles/src/com/android/stealthprofiles/AppProfileDetailActivity.java").read_text(encoding="utf-8")
+        for sym in ("Uptime Offset (Per-App)", "showUptimeDialog", "set-uptime "):
+            self.assertIn(sym, sp_act)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir = root / "kernel/test"
+            (kdir / "fs/proc").mkdir(parents=True, exist_ok=True)
+            (kdir / "Makefile").write_text("VERSION = 4\nPATCHLEVEL = 4\nSUBLEVEL = 302\n", encoding="utf-8")
+            (kdir / "fs/stat.c").write_text(
+                "#include <linux/fs.h>\n"
+                "int vfs_getattr_nosec(struct path *path, struct kstat *stat)\n{\n"
+                "\tstruct inode *inode = d_backing_inode(path->dentry);\n\n"
+                "\tif (inode->i_op->getattr)\n"
+                "\t\treturn inode->i_op->getattr(path->mnt, path->dentry, stat);\n\n"
+                "\tgeneric_fillattr(inode, stat);\n\treturn 0;\n}\n",
+                encoding="utf-8",
+            )
+            (kdir / "fs/proc/task_mmu.c").write_text("#include <linux/mm.h>\n", encoding="utf-8")
+            (kdir / "fs/proc/array.c").write_text(
+                "#include <linux/sched.h>\n"
+                "static inline void task_state(struct seq_file *m, struct pid_namespace *ns, struct pid *pid, struct task_struct *p) {\n"
+                "\tstruct task_struct *tracer;\n"
+                "\tpid_t tpid = 0;\n"
+                "\tif (pid) {\n"
+                "\t\ttracer = ptrace_parent(p);\n"
+                "\t\tif (tracer)\n"
+                "\t\t\ttpid = task_pid_nr_ns(tracer, ns);\n"
+                "\t}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (kdir / "fs/proc/task_mmu.c").write_text(
+                (kdir / "fs/proc/task_mmu.c").read_text(encoding="utf-8") +
+                '\nstatic int show_smap(struct seq_file *m, void *v, int is_pid) {\n'
+                '\tif (!rollup_mode || last_vma)\n'
+                '\t\tseq_printf(m,\n'
+                '\t\t\t   "Rss:            %8lu kB\\n"\n'
+                '\t\t\t   "Anonymous:      %8lu kB\\n", 0UL, 0UL);\n'
+                '\treturn 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            fsh = kdir / "KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c"
+            fsh.parent.mkdir(parents=True, exist_ok=True)
+            fsh.write_text(
+                "static ssize_t my_write_context(struct file *file, char *buf, size_t size)\n{\n"
+                "    length = ksu_security_context_to_sid(backup_policydb, backup_sidtab, buf, size, &sid, SECSID_NULL, GFP_KERNEL, NULL,\n"
+                "                                         NULL);\n"
+                "    if (length)\n"
+                "        goto out;\n"
+                "}\n"
+                "static ssize_t my_write_access(struct file *file, char *buf, size_t size)\n{\n"
+                "    ksu_security_compute_av_user(backup_policydb, backup_sidtab, ssid, tsid, tclass, &avd);\n"
+                "}\n"
+                "int ksu_handle_selinux_setprocattr(const char *name, void *value, size_t size)\n{\n"
+                "        error = security_context_to_sid_live(value, size, &sid);\n"
+                "        if (error) {\n"
+                "            return error;\n"
+                "        }\n"
+                "}\n"
+                "int ksu_handle_selinux_inode_setxattr(void)\n{\n"
+                "    // Keep context parsing after native relabelfrom check\n"
+                "    rc = security_context_to_sid_live(value, size, &newsid);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            env = detect_aosp_env(root, kdir)
+            r1 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            comps = (
+                "kernel.proc_array.init_zygisk_tracer",
+                "kernel.proc_smaps.webview_16k_align",
+                "kernel.finasu.selinux_hide.helpers",
+                "kernel.finasu.selinux_hide.context_adbroot",
+                "kernel.finasu.selinux_hide.dirty_sepolicy",
+                "kernel.finasu.selinux_hide.setprocattr_adbroot",
+                "kernel.finasu.selinux_hide.setxattr_adbroot",
+            )
+            for comp in comps:
+                self.assertEqual(r1.get(comp), "APPLIED", f"apply {comp} -> {r1.get(comp)}")
+            r2 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            for comp in comps:
+                self.assertEqual(r2.get(comp), "ALREADY", f"idempotent {comp} -> {r2.get(comp)}")
+            aud = {r.component: r.status for r in audit_kernel(env)}
+            self.assertEqual(aud.get("kernel.proc_tracerpid"), "OK")
+            self.assertEqual(aud.get("kernel.proc_array.init_zygisk_tracer"), "OK")
+            self.assertEqual(aud.get("kernel.proc_smaps.webview_16k_align"), "OK")
+            self.assertEqual(aud.get("kernel.finasu.selinux_hide"), "OK")
+
 if __name__ == "__main__":
     unittest.main()

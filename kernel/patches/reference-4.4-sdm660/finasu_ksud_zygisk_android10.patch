@@ -1,0 +1,78 @@
+diff --git a/userspace/ksud/src/zygisk.rs b/userspace/ksud/src/zygisk.rs
+index b2d01df..63c2095 100644
+--- a/userspace/ksud/src/zygisk.rs
++++ b/userspace/ksud/src/zygisk.rs
+@@ -199,14 +199,14 @@ fn clear_stale_runtime(runtime_dir: &Path) -> Result<()> {
+ #[cfg(target_os = "android")]
+ pub fn detach_from_service_cgroup() -> std::io::Result<()> {
+     // Called after fork: only stack operations and async-signal-safe libc calls.
++    // Android 11+ tracks oneshot services under cgroup v2 (/sys/fs/cgroup); Android 10
++    // uses legacy cpuacct (/acct) and optional cgroup2 (/dev/cg2_bpf).
++    const CGROUP_PROCS: [*const libc::c_char; 3] = [
++        c"/sys/fs/cgroup/cgroup.procs".as_ptr(),
++        c"/acct/cgroup.procs".as_ptr(),
++        c"/dev/cg2_bpf/cgroup.procs".as_ptr(),
++    ];
+     unsafe {
+-        let fd = libc::open(
+-            c"/sys/fs/cgroup/cgroup.procs".as_ptr(),
+-            libc::O_WRONLY | libc::O_CLOEXEC,
+-        );
+-        if fd == -1 {
+-            return Err(std::io::Error::last_os_error());
+-        }
+         let mut pid = libc::getpid() as u32;
+         let mut bytes = [0u8; 10];
+         let mut offset = bytes.len();
+@@ -216,16 +216,34 @@ pub fn detach_from_service_cgroup() -> std::io::Result<()> {
+             pid /= 10;
+         }
+         let size = bytes.len() - offset;
+-        let written = libc::write(fd, bytes[offset..].as_ptr().cast(), size);
+-        let error = if written == -1 {
+-            Some(std::io::Error::last_os_error())
+-        } else if written as usize != size {
+-            Some(std::io::Error::from_raw_os_error(libc::EIO))
++        let mut moved = false;
++        let mut last_err: Option<std::io::Error> = None;
++        for &path in &CGROUP_PROCS {
++            let fd = libc::open(path, libc::O_WRONLY | libc::O_CLOEXEC);
++            if fd == -1 {
++                let err = std::io::Error::last_os_error();
++                if err.raw_os_error() != Some(libc::ENOENT) {
++                    last_err = Some(err);
++                }
++                continue;
++            }
++            let written = libc::write(fd, bytes[offset..].as_ptr().cast(), size);
++            if written == -1 {
++                last_err = Some(std::io::Error::last_os_error());
++            } else if written as usize != size {
++                last_err = Some(std::io::Error::from_raw_os_error(libc::EIO));
++            } else {
++                moved = true;
++            }
++            libc::close(fd);
++        }
++        if moved {
++            Ok(())
++        } else if let Some(err) = last_err {
++            Err(err)
+         } else {
+-            None
+-        };
+-        libc::close(fd);
+-        error.map_or(Ok(()), Err)
++            Ok(())
++        }
+     }
+ }
+ 
+@@ -257,7 +275,6 @@ allow zygote system_lib_file file { read open execute execmod map }
+ allow zygote tmpfs file *
+ allow zygote appdomain_tmpfs file *
+ allow zygote zygote process execmem
+-allow system_server system_server process execmem
+ ";
+ 
+ #[cfg(target_os = "android")]

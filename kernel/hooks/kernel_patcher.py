@@ -235,17 +235,18 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
     res.append(_add_include(stat_c, "kernel.fs_stat", "#include <linux/uidgid.h>", ["#include <linux/cred.h>", "#include <linux/fs.h>"], dry_run))
     res.append(_add_include(stat_c, "kernel.fs_stat", "#include <linux/rom_stealth.h>", ["#include <linux/uidgid.h>", "#include <linux/fs.h>"], dry_run))
     tmp_ino_fix = (
-        '\tif (!ret && stat->ino > 10000 && path->dentry &&\n'
+        '\tif (!ret && path->dentry &&\n'
         '\t    from_kuid(&init_user_ns, current_uid()) >= 10000U &&\n'
         '\t    path->dentry->d_name.len == 3 &&\n'
         '\t    memcmp(path->dentry->d_name.name, "tmp", 3) == 0 &&\n'
         '\t    path->dentry->d_parent &&\n'
         '\t    path->dentry->d_parent->d_name.len == 5 &&\n'
         '\t    memcmp(path->dentry->d_parent->d_name.name, "local", 5) == 0) {\n'
-        '\t\tstat->ino = 24;\n'
-        '\t}\n'
-        '\tif (!ret && inode)\n'
+        '\t\tif (stat->ino > 10000)\n'
+        '\t\t\tstat->ino = 24;\n'
+        '\t} else if (!ret && inode && stat->ino != 100 && stat->ino != 24) {\n'
         '\t\tstat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);\n'
+        '\t}\n'
         '\treturn ret;'
     )
     res.append(apply_anchor_variants(
@@ -291,7 +292,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..6.12-vfs_getattr_nosec-adjust_inode",
                     "\t\tstat->ino = 24;\n\t}\n\treturn ret;",
-                    "\t\tstat->ino = 24;\n\t}\n\tif (!ret && inode)\n\t\tstat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);\n\treturn ret;",
+                    "\t\tstat->ino = 24;\n\t} else if (!ret && inode && stat->ino != 100 && stat->ino != 24) {\n\t\tstat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);\n\t}\n\treturn ret;",
                 ),
             ],
             dry_run=dry_run,
@@ -981,7 +982,7 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..6.12-proc_namespace-helper",
                     '#include "internal.h"',
-                    '#include "internal.h"\n#include <linux/cred.h>\n\nstatic inline bool rom_stealth_hide_mount(const char *dev, const char *mp)\n{\n\tif (from_kuid(&init_user_ns, current_uid()) < 10000U)\n\t\treturn false;\n\tif (dev && (strstr(dev, "magisk") || strstr(dev, "kernelsu")))\n\t\treturn true;\n\tif (mp && (strstr(mp, "magisk") || strstr(mp, "kernelsu")))\n\t\treturn true;\n\treturn false;\n}',
+                    '#include "internal.h"\n#include <linux/cred.h>\n\nstatic inline bool rom_stealth_hide_mount(const char *dev, const char *mp)\n{\n\tif (from_kuid(&init_user_ns, current_uid()) < 10000U)\n\t\treturn false;\n\tif (dev && (strstr(dev, "magisk") || strstr(dev, "kernelsu") || strstr(dev, "finasu") || strstr(dev, "folkzygisk")))\n\t\treturn true;\n\tif (mp && (strstr(mp, "magisk") || strstr(mp, "kernelsu") || strstr(mp, "finasu") || strstr(mp, "folkzygisk")))\n\t\treturn true;\n\treturn false;\n}',
                 ),
             ],
             dry_run=dry_run,
@@ -1354,16 +1355,188 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                 (
                     "linux-4.4..5.10-loop_attr_backing_file_show",
                     "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\tret = strlen(p);",
-                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = strlen(p);",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") || strstr(p, \"finasu\") || strstr(p, \"folkzygisk\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = strlen(p);",
                 ),
                 (
                     "linux-5.15..6.12-loop_attr_backing_file_show-sysfs_emit",
                     "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\tret = sysfs_emit(buf, \"%s\\n\", p);",
-                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = sysfs_emit(buf, \"%s\\n\", p);",
+                    "\tif (IS_ERR_OR_NULL(p))\n\t\tret = PTR_ERR(p);\n\telse {\n\t\t/* rom_stealth_loop_backing */\n\t\tif ((from_kuid(&init_user_ns, current_uid()) % 100000U) >= 10000U &&\n\t\t    (strstr(p, \"/data/adb\") || strstr(p, \"magisk\") ||\n\t\t     strstr(p, \"kernelsu\") || strstr(p, \"bakasu\") || strstr(p, \"finasu\") || strstr(p, \"folkzygisk\") ||\n\t\t     strstr(p, \"apatch\") || strstr(p, \"modules\") ||\n\t\t     strstr(p, \"stealth\")))\n\t\t\treturn -ENOENT;\n\t\tret = sysfs_emit(buf, \"%s\\n\", p);",
                 ),
             ],
             dry_run=dry_run,
             reference_patch=f"{REF_DIR}/drivers_block_loop.c.patch",
+        ))
+
+    # 36. fs/proc/array.c: hide PID 1 (init) zygisk* TracerPid from app UIDs >= 10000
+    # Keeps stock TracerPid for all non-init processes so self-ptrace checks remain intact.
+    if arr_c.is_file() and "ptrace_parent(p)" in arr_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            arr_c,
+            "kernel.proc_array.init_zygisk_tracer",
+            "rom_stealth_hide_init_zygisk_tracer",
+            [
+                (
+                    "linux-4.4..4.14-task_state-tpid",
+                    "\t\ttracer = ptrace_parent(p);\n\t\tif (tracer)\n\t\t\ttpid = task_pid_nr_ns(tracer, ns);",
+                    "\t\ttracer = ptrace_parent(p);\n\t\tif (tracer) {\n\t\t\ttpid = task_pid_nr_ns(tracer, ns);\n\t\t\t/* rom_stealth_hide_init_zygisk_tracer */\n\t\t\tif (task_pid_nr(p) == 1 &&\n\t\t\t    strncmp(tracer->comm, \"zygisk\", 6) == 0 &&\n\t\t\t    from_kuid(&init_user_ns, current_uid()) >= 10000U)\n\t\t\t\ttpid = 0;\n\t\t}",
+                ),
+                (
+                    "linux-4.19..6.12-task_state-tpid",
+                    "\t\ttracer = ptrace_parent(p);\n\t\tif (tracer) {\n\t\t\ttpid = task_pid_nr_ns(tracer, ns);",
+                    "\t\ttracer = ptrace_parent(p);\n\t\tif (tracer) {\n\t\t\ttpid = task_pid_nr_ns(tracer, ns);\n\t\t\t/* rom_stealth_hide_init_zygisk_tracer */\n\t\t\tif (task_pid_nr(p) == 1 &&\n\t\t\t    strncmp(tracer->comm, \"zygisk\", 6) == 0 &&\n\t\t\t    from_kuid(&init_user_ns, current_uid()) >= 10000U)\n\t\t\t\ttpid = 0;",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_proc_array.c.patch",
+        ))
+
+    # 37. fs/proc/task_mmu.c: handle 16KB-ELF alignment tail (<=16 kB) on r-xp webview.apk on 4KB kernels
+    if tmmu_c.is_file() and 'Anonymous:      %8lu kB' in tmmu_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            tmmu_c,
+            "kernel.proc_smaps.webview_16k_align",
+            'memcmp(qn->name, "webview.apk", 11)',
+            [
+                (
+                    "linux-4.4..5.4-show_smap-webview-align",
+                    '\tif (!rollup_mode || last_vma)\n\t\tseq_printf(m,\n\t\t\t   "Rss:            %8lu kB\\n"',
+                    '\tif (!rollup_mode && vma->vm_file &&\n\t    (vma->vm_flags & (VM_EXEC | VM_WRITE)) == VM_EXEC &&\n\t    mss->anonymous > 0 && mss->anonymous <= (16UL << 10) &&\n\t    from_kuid(&init_user_ns, current_uid()) >= 10000U) {\n\t\tconst struct qstr *qn = &vma->vm_file->f_path.dentry->d_name;\n\t\tif (qn->len == 11 && memcmp(qn->name, "webview.apk", 11) == 0) {\n\t\t\tunsigned long adj = mss->anonymous;\n\t\t\tmss->anonymous = 0;\n\t\t\tif (mss->private_dirty >= adj) {\n\t\t\t\tmss->private_dirty -= adj;\n\t\t\t\tmss->private_clean += adj;\n\t\t\t}\n\t\t}\n\t}\n\n\tif (!rollup_mode || last_vma)\n\t\tseq_printf(m,\n\t\t\t   "Rss:            %8lu kB\\n"',
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/fs_proc_task_mmu.c.patch",
+        ))
+
+    # 38. FinaSU selinux_hide_auto.c hardening (constant-time post-lookup + dynamic policydb perm masking on <4.17)
+    finasu_sh = None
+    for cand in (
+        kdir / "KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c",
+        kdir / "drivers/kernelsu/feature/selinux_hide/selinux_hide_auto.c",
+    ):
+        if cand.is_file():
+            finasu_sh = cand
+            break
+    if finasu_sh is not None:
+        res.append(apply_anchor_variants(
+            finasu_sh,
+            "kernel.finasu.selinux_hide.helpers",
+            "ksu_find_perm_bit",
+            [
+                (
+                    "finasu-v2.2.3-selinux_hide-helpers",
+                    "static ssize_t my_write_context(struct file *file, char *buf, size_t size)",
+                    (
+                        "static u32 ksu_find_perm_bit(struct policydb *p, u16 tclass, const char *perm_name)\n"
+                        "{\n"
+                        "    struct class_datum *cladatum;\n"
+                        "    struct perm_datum *pd;\n"
+                        "    if (!p || tclass == 0 || tclass > p->p_classes.nprim)\n"
+                        "        return 0;\n"
+                        "    cladatum = p->class_val_to_struct[tclass - 1];\n"
+                        "    if (!cladatum)\n"
+                        "        return 0;\n"
+                        "    pd = hashtab_search(cladatum->permissions.table, (char *)perm_name);\n"
+                        "    if (!pd && cladatum->comdatum)\n"
+                        "        pd = hashtab_search(cladatum->comdatum->permissions.table, (char *)perm_name);\n"
+                        "    if (!pd || pd->value == 0 || pd->value > 32)\n"
+                        "        return 0;\n"
+                        "    return 1U << (pd->value - 1);\n"
+                        "}\n\n"
+                        "static bool ksu_is_hidden_nonstock_ctx(const char *ctx, size_t len)\n"
+                        "{\n"
+                        "    if (!ctx || !len)\n"
+                        "        return false;\n"
+                        "    if (strnstr(ctx, \":adbroot:\", len) ||\n"
+                        "        strnstr(ctx, \":adbroot_exec:\", len) ||\n"
+                        "        strnstr(ctx, \":adbroot_service:\", len) ||\n"
+                        "        strnstr(ctx, \":adbroot_data_file:\", len))\n"
+                        "        return true;\n"
+                        "    return false;\n"
+                        "}\n\n"
+                        "static ssize_t my_write_context(struct file *file, char *buf, size_t size)"
+                    ),
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
+        ))
+        res.append(apply_anchor_variants(
+            finasu_sh,
+            "kernel.finasu.selinux_hide.context_adbroot",
+            "if (ksu_is_hidden_nonstock_ctx(buf, size))",
+            [
+                (
+                    "finasu-v2.2.3-my_write_context-post-lookup",
+                    "    length = ksu_security_context_to_sid(backup_policydb, backup_sidtab, buf, size, &sid, SECSID_NULL, GFP_KERNEL, NULL,\n                                         NULL);\n    if (length)\n        goto out;",
+                    "    length = ksu_security_context_to_sid(backup_policydb, backup_sidtab, buf, size, &sid, SECSID_NULL, GFP_KERNEL, NULL,\n                                         NULL);\n    if (length)\n        goto out;\n    if (ksu_is_hidden_nonstock_ctx(buf, size)) {\n        length = -EINVAL;\n        goto out;\n    }",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
+        ))
+        res.append(apply_anchor_variants(
+            finasu_sh,
+            "kernel.finasu.selinux_hide.dirty_sepolicy",
+            'ksu_find_perm_bit(backup_policydb, tclass, "execmod")',
+            [
+                (
+                    "finasu-v2.2.3-my_write_access-legacy-mask",
+                    "    ksu_security_compute_av_user(backup_policydb, backup_sidtab, ssid, tsid, tclass, &avd);",
+                    (
+                        "    if (ksu_is_hidden_nonstock_ctx(scon, sconlen) || ksu_is_hidden_nonstock_ctx(tcon, tconlen)) {\n"
+                        "        length = -EINVAL;\n"
+                        "        goto out;\n"
+                        "    }\n\n"
+                        "    ksu_security_compute_av_user(backup_policydb, backup_sidtab, ssid, tsid, tclass, &avd);\n"
+                        "    if (backup_policydb && tclass > 0 && tclass <= backup_policydb->p_classes.nprim) {\n"
+                        "        const char *cname = sym_name(backup_policydb, SYM_CLASSES, tclass - 1);\n"
+                        "        if (cname) {\n"
+                        "            if (strcmp(cname, \"process\") == 0 &&\n"
+                        "                strnstr(scon, \":system_server:\", sconlen) &&\n"
+                        "                strnstr(tcon, \":system_server:\", tconlen)) {\n"
+                        "                avd.allowed &= ~ksu_find_perm_bit(backup_policydb, tclass, \"execmem\");\n"
+                        "            }\n"
+                        "            if (strnstr(scon, \":zygote:\", sconlen)) {\n"
+                        "                if (strnstr(tcon, \":adb_data_file:\", tconlen))\n"
+                        "                    avd.allowed = 0;\n"
+                        "                else if (strcmp(cname, \"file\") == 0 && strnstr(tcon, \":system_lib_file:\", tconlen))\n"
+                        "                    avd.allowed &= ~ksu_find_perm_bit(backup_policydb, tclass, \"execmod\");\n"
+                        "            }\n"
+                        "        }\n"
+                        "    }"
+                    ),
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
+        ))
+        res.append(apply_anchor_variants(
+            finasu_sh,
+            "kernel.finasu.selinux_hide.setprocattr_adbroot",
+            "if (ksu_is_hidden_nonstock_ctx((const char *)value, size))\n            return -EINVAL;",
+            [
+                (
+                    "finasu-v2.2.3-setprocattr-post-lookup",
+                    "        error = security_context_to_sid_live(value, size, &sid);\n        if (error) {\n            return error;\n        }",
+                    "        error = security_context_to_sid_live(value, size, &sid);\n        if (error) {\n            return error;\n        }\n        if (ksu_is_hidden_nonstock_ctx((const char *)value, size))\n            return -EINVAL;",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
+        ))
+        res.append(apply_anchor_variants(
+            finasu_sh,
+            "kernel.finasu.selinux_hide.setxattr_adbroot",
+            "if (!rc && value && size && ksu_is_hidden_nonstock_ctx((const char *)value, size))",
+            [
+                (
+                    "finasu-v2.2.3-setxattr-post-lookup",
+                    "    // Keep context parsing after native relabelfrom check\n    rc = security_context_to_sid_live(value, size, &newsid);",
+                    "    // Keep context parsing after native relabelfrom check\n    rc = security_context_to_sid_live(value, size, &newsid);\n    if (!rc && value && size && ksu_is_hidden_nonstock_ctx((const char *)value, size))\n        rc = -EINVAL;",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
         ))
 
     return res
@@ -1450,5 +1623,16 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         res.append(audit_marker(kdir / "drivers/mmc/core/sd.c", "kernel.sd_cid", "rom_stealth_get_mmc_cid"))
     if (kdir / "drivers/block/loop.c").is_file():
         res.append(audit_marker(kdir / "drivers/block/loop.c", "kernel.loop_backing_file", "rom_stealth_loop_backing"))
+    if (kdir / "fs/proc/array.c").is_file() and "rom_stealth_hide_init_zygisk_tracer" in (kdir / "fs/proc/array.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/proc/array.c", "kernel.proc_array.init_zygisk_tracer", "rom_stealth_hide_init_zygisk_tracer"))
+    if (kdir / "fs/proc/task_mmu.c").is_file() and 'memcmp(qn->name, "webview.apk", 11)' in (kdir / "fs/proc/task_mmu.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/proc/task_mmu.c", "kernel.proc_smaps.webview_16k_align", 'memcmp(qn->name, "webview.apk", 11)'))
+    for finasu_cand in (
+        kdir / "KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c",
+        kdir / "drivers/kernelsu/feature/selinux_hide/selinux_hide_auto.c",
+    ):
+        if finasu_cand.is_file():
+            res.append(audit_marker(finasu_cand, "kernel.finasu.selinux_hide", "ksu_find_perm_bit"))
+            break
 
     return res

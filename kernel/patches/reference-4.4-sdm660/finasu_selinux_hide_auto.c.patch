@@ -1,0 +1,138 @@
+diff --git a/KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c b/KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c
+index 5ee0c697..b1a5b9b3 100644
+--- a/KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c
++++ b/KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c
+@@ -26,7 +26,7 @@
+ #include "objsec.h"
+ #include "hook/patch_memory.h"
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-#include "hook/lsm_hook_magic.h"
++#include "hook/lsm_hook.h"
+ #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0) || defined(KSU_COMPAT_HAS_LIST_OF_LSM_HOOKS)
+ #include <linux/lsm_hooks.h>
+ #endif
+@@ -201,6 +201,35 @@ static write_op_fn orig_context_write, orig_access_write;
+     #endif
+ // clang-format on
+ 
++static u32 ksu_find_perm_bit(struct policydb *p, u16 tclass, const char *perm_name)
++{
++    struct class_datum *cladatum;
++    struct perm_datum *pd;
++    if (!p || tclass == 0 || tclass > p->p_classes.nprim)
++        return 0;
++    cladatum = p->class_val_to_struct[tclass - 1];
++    if (!cladatum)
++        return 0;
++    pd = hashtab_search(cladatum->permissions.table, (char *)perm_name);
++    if (!pd && cladatum->comdatum)
++        pd = hashtab_search(cladatum->comdatum->permissions.table, (char *)perm_name);
++    if (!pd || pd->value == 0 || pd->value > 32)
++        return 0;
++    return 1U << (pd->value - 1);
++}
++
++static bool ksu_is_hidden_nonstock_ctx(const char *ctx, size_t len)
++{
++    if (!ctx || !len)
++        return false;
++    if (strnstr(ctx, ":adbroot:", len) ||
++        strnstr(ctx, ":adbroot_exec:", len) ||
++        strnstr(ctx, ":adbroot_service:", len) ||
++        strnstr(ctx, ":adbroot_data_file:", len))
++        return true;
++    return false;
++}
++
+ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+ {
+     // apply to all app uids
+@@ -221,6 +250,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+     if (length) {
+         goto out;
+     }
++    if (ksu_is_hidden_nonstock_ctx(buf, size)) {
++        length = -EINVAL;
++        goto out;
++    }
+ 
+     length = security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &len);
+     if (length)
+@@ -230,6 +263,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+                                          NULL);
+     if (length)
+         goto out;
++    if (ksu_is_hidden_nonstock_ctx(buf, size)) {
++        length = -EINVAL;
++        goto out;
++    }
+ 
+     length = ksu_security_sid_to_context(backup_policydb, backup_sidtab, sid, &canon, &len);
+     if (length)
+@@ -296,6 +333,10 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
+     if (length) {
+         goto out;
+     }
++    if (ksu_is_hidden_nonstock_ctx(scon, sconlen) || ksu_is_hidden_nonstock_ctx(tcon, tconlen)) {
++        length = -EINVAL;
++        goto out;
++    }
+ 
+     security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
+ #else
+@@ -308,8 +349,28 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
+                                          NULL, NULL);
+     if (length)
+         goto out;
++    if (ksu_is_hidden_nonstock_ctx(scon, sconlen) || ksu_is_hidden_nonstock_ctx(tcon, tconlen)) {
++        length = -EINVAL;
++        goto out;
++    }
+ 
+     ksu_security_compute_av_user(backup_policydb, backup_sidtab, ssid, tsid, tclass, &avd);
++    if (backup_policydb && tclass > 0 && tclass <= backup_policydb->p_classes.nprim) {
++        const char *cname = sym_name(backup_policydb, SYM_CLASSES, tclass - 1);
++        if (cname) {
++            if (strcmp(cname, "process") == 0 &&
++                strnstr(scon, ":system_server:", sconlen) &&
++                strnstr(tcon, ":system_server:", tconlen)) {
++                avd.allowed &= ~ksu_find_perm_bit(backup_policydb, tclass, "execmem");
++            }
++            if (strnstr(scon, ":zygote:", sconlen)) {
++                if (strnstr(tcon, ":adb_data_file:", tconlen))
++                    avd.allowed = 0;
++                else if (strcmp(cname, "file") == 0 && strnstr(tcon, ":system_lib_file:", tconlen))
++                    avd.allowed &= ~ksu_find_perm_bit(backup_policydb, tclass, "execmod");
++            }
++        }
++    }
+ #endif
+ 
+     // stock reads 1; a loader load_policy may have bumped the backup before we load
+@@ -371,6 +432,8 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
+     }
+ 
+     if (strcmp(name, "current")) {
++        if (value && size && ksu_is_hidden_nonstock_ctx((const char *)value, size))
++            return -EINVAL;
+         goto call_orig;
+     }
+ 
+@@ -394,6 +457,8 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
+         if (error) {
+             return error;
+         }
++        if (ksu_is_hidden_nonstock_ctx((const char *)value, size))
++            return -EINVAL;
+     }
+ 
+     new = prepare_creds();
+@@ -529,6 +594,8 @@ int __nocfi ksu_handle_selinux_inode_setxattr(struct dentry *dentry, const char
+ 
+     // Keep context parsing after native relabelfrom check
+     rc = security_context_to_sid_live(value, size, &newsid);
++    if (!rc && value && size && ksu_is_hidden_nonstock_ctx((const char *)value, size))
++        rc = -EINVAL;
+ 
+ #ifdef CONFIG_AUDIT
+     if (rc == -EINVAL) {

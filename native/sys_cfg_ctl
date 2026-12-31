@@ -305,7 +305,7 @@ sync_kernel_stealth_lists() {
         CSV="$(settings get secure "$SKEY" 2>/dev/null)"
         [ "$CSV" = "null" ] && CSV=""
         if [ "$PREFIX" = "hidden_pkgs" ]; then
-            CSV="com.resukisu.resukisu,org.bakasu.bakasu,com.android.stealthprofiles,org.omnirom.omnistyle,org.lineageos.settings.doze,com.topjohnwu.magisk,me.weishu.kernelsu,org.lsposed.manager${CSV:+,$CSV}"
+            CSV="com.resukisu.resukisu,org.bakasu.bakasu,me.yuki.fina,me.yuki.fina.pr,com.android.stealthprofiles,org.omnirom.omnistyle,org.lineageos.settings.doze,com.topjohnwu.magisk,me.weishu.kernelsu,org.lsposed.manager${CSV:+,$CSV}"
         fi
         UIDS=""
         for P in $(printf '%s' "$CSV" | tr ',' ' '); do
@@ -2021,7 +2021,7 @@ cmd_auto_enroll_all() {
     for PKG in $(pm list packages -3 2>/dev/null | sed 's/^package://'); do
         [ -n "$PKG" ] || continue
         case "$PKG" in
-            com.android.stealthprofiles|com.nusantara.stealthlocation|com.google.android.gms|com.google.android.gsf|com.android.vending|            com.resukisu.*|org.bakasu.*|com.rrr333nnn333.breksu|me.weishu.kernelsu|com.rifsxd.ksunext|com.sukisu.*|            com.topjohnwu.magisk|io.github.vvb2060.magisk|me.bmax.apatch|org.lsposed.*|io.github.lsposed.*|            com.tsng.hidemyapplist|org.frknkrc44.hma_oss|bin.mt.plus|com.termux|com.termux.api|moe.shizuku.privileged.api)
+            com.android.stealthprofiles|com.nusantara.stealthlocation|com.google.android.gms|com.google.android.gsf|com.android.vending|            com.resukisu.*|org.bakasu.*|me.yuki.fina|me.yuki.fina.pr|com.rrr333nnn333.breksu|me.weishu.kernelsu|com.rifsxd.ksunext|com.sukisu.*|            com.topjohnwu.magisk|io.github.vvb2060.magisk|me.bmax.apatch|org.lsposed.*|io.github.lsposed.*|            com.tsng.hidemyapplist|org.frknkrc44.hma_oss|bin.mt.plus|com.termux|com.termux.api|moe.shizuku.privileged.api)
                 SKIP=$((SKIP + 1))
                 continue
                 ;;
@@ -2081,6 +2081,97 @@ cmd_deep_clean() {
     echo "DEEP_CLEANED:$CNT"
 }
 
+
+rand_uptime_1_to_7d() {
+    local RHEX RDEC
+    RHEX="$(rand_hex 3)"
+    RDEC=$((0x${RHEX:-10000}))
+    echo $(( (RDEC % 518400) + 86400 ))
+}
+
+cmd_set_uptime() {
+    local PKG="$1" VAL="$2" NEW_UP PDIR ACT CONF
+    [ -z "$PKG" ] || [ -z "$VAL" ] && { echo "ERR:Usage: set-uptime <pkg> <off|random|seconds>"; exit 1; }
+    if is_protected_google_pkg "$PKG"; then
+        echo "ERR:Refusing to enroll protected Google system package '$PKG'"
+        exit 1
+    fi
+    case "$VAL" in
+        off|0) NEW_UP="0" ;;
+        random) NEW_UP="$(rand_uptime_1_to_7d)" ;;
+        *[!0-9]*) echo "ERR:Invalid uptime seconds '$VAL'"; exit 1 ;;
+        *)
+            if [ "$VAL" -ge 315360000 ] 2>/dev/null; then
+                echo "ERR:Uptime offset out of range (max 315359999s)"
+                exit 1
+            fi
+            NEW_UP="$VAL"
+            ;;
+    esac
+    ensure_default "$PKG"
+    PDIR="$STORE/$PKG"
+    ACT="$(sed -n 's/^ACTIVE=//p' "$PDIR/meta.conf")"
+    CONF="$PDIR/$ACT/profile.conf"
+    if grep -q '^UPTIME_OFF=' "$CONF"; then
+        sed -i "s/^UPTIME_OFF=.*/UPTIME_OFF=$NEW_UP/" "$CONF"
+    else
+        printf 'UPTIME_OFF=%s\n' "$NEW_UP" >> "$CONF"
+    fi
+    publish_profile "$PKG" "$ACT"
+    sync_kernel_stealth_lists
+    am force-stop "$PKG" >/dev/null 2>&1
+    echo "UPTIME_SET:$PKG:$ACT:$NEW_UP"
+}
+
+cmd_set_global_uptime() {
+    local VAL="$1" MODE OFF
+    [ -z "$VAL" ] && { echo "ERR:Usage: set-global-uptime <off|random|seconds>"; exit 1; }
+    case "$VAL" in
+        off|0)
+            MODE="off"
+            OFF="0"
+            ;;
+        random)
+            MODE="random"
+            OFF="$(rand_uptime_1_to_7d)"
+            ;;
+        *[!0-9]*)
+            echo "ERR:Invalid global uptime '$VAL'"
+            exit 1
+            ;;
+        *)
+            if [ "$VAL" -ge 315360000 ] 2>/dev/null; then
+                echo "ERR:Uptime offset out of range (max 315359999s)"
+                exit 1
+            fi
+            MODE="custom"
+            OFF="$VAL"
+            ;;
+    esac
+    settings put global rom_stealth_uptime_mode "$MODE" >/dev/null 2>&1
+    settings put global rom_stealth_uptime_offset_sec "$OFF" >/dev/null 2>&1
+    setprop persist.sys.rom_stealth.uptime_off "$OFF" 2>/dev/null || true
+    [ -w "$KERNEL_MAP" ] && printf 'global_uptime:%s\n' "$OFF" > "$KERNEL_MAP" 2>/dev/null
+    echo "GLOBAL_UPTIME_SET:$MODE:$OFF"
+}
+
+cmd_get_global_uptime() {
+    local MODE OFF REAL_S EFF_S KVAL
+    MODE="$(settings get global rom_stealth_uptime_mode 2>/dev/null | tr -d '\r\n')"
+    [ -z "$MODE" ] || [ "$MODE" = "null" ] && MODE="off"
+    OFF="$(settings get global rom_stealth_uptime_offset_sec 2>/dev/null | tr -d '\r\n')"
+    case "$OFF" in ''|null|*[!0-9]*) OFF="0" ;; esac
+    REAL_S="$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)"
+    KVAL="$(sed -n 's/^global_uptime://p' "$KERNEL_MAP" 2>/dev/null | head -n 1)"
+    [ -z "$KVAL" ] && KVAL="0"
+    EFF_S=$((REAL_S + KVAL))
+    echo "MODE=$MODE"
+    echo "OFFSET_SEC=$OFF"
+    echo "KERNEL_GLOBAL_UPTIME=$KVAL"
+    echo "REAL_UPTIME_SEC=$REAL_S"
+    echo "EFFECTIVE_UPTIME_SEC=$EFF_S"
+}
+
 cmd_sync_all() {
     [ -e /proc/net/unix ] && chmod 440 /proc/net/unix 2>/dev/null
     clean_sdcard_scan_bait
@@ -2101,6 +2192,9 @@ case "$1" in
     delete)        cmd_delete "$2" "$3" ;;
     set-preset)    cmd_set_preset "$2" "$3" ;;
     set-flag)      cmd_set_flag "$2" "$3" "$4" ;;
+    set-uptime)    cmd_set_uptime "$2" "$3" ;;
+    set-global-uptime) cmd_set_global_uptime "$2" ;;
+    get-global-uptime) cmd_get_global_uptime ;;
     regen-ids)     cmd_regen_ids "$2" ;;
     status)        cmd_status "$2" ;;
     cleanup)       cmd_cleanup "$2" ;;

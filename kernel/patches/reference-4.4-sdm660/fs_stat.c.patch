@@ -1,13 +1,31 @@
 diff --git a/fs/stat.c b/fs/stat.c
-index 5cfbda8a..6c63e644 100644
+index 6c63e644..2b870fbe 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
-@@ -103,6 +103,8 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
+@@ -94,17 +94,22 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
+ 		susfs_sus_kstat_spoof_generic_fillattr(inode, stat, result_mask);
+ #endif
+ 
+-	if (!ret && stat->ino > 10000 && path->dentry &&
++	if (!ret && path->dentry &&
+ 	    from_kuid(&init_user_ns, current_uid()) >= 10000U &&
+ 	    path->dentry->d_name.len == 3 &&
+ 	    memcmp(path->dentry->d_name.name, "tmp", 3) == 0 &&
+ 	    path->dentry->d_parent &&
+ 	    path->dentry->d_parent->d_name.len == 5 &&
  	    memcmp(path->dentry->d_parent->d_name.name, "local", 5) == 0) {
- 		stat->ino = 24;
- 	}
-+	if (!ret && inode)
-+		stat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);
+-		stat->ino = 24;
+-	}
+-	if (!ret && inode)
++		if (stat->ino > 10000)
++			stat->ino = 24;
++	} else if (!ret && inode
++#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++		   && !result_mask
++#endif
++		  ) {
+ 		stat->ino = rom_stealth_adjust_inode(inode->i_sb, stat->ino);
++	}
  	return ret;
  }
  

@@ -375,6 +375,46 @@ def cmd_verify_device(args: argparse.Namespace) -> int:
     return 0 if failed == 0 else 1
 
 
+def cmd_uptime(args: argparse.Namespace) -> int:
+    if args.pkg:
+        if not args.value:
+            print("ERR: --pkg requires a value: off | random | <seconds>", file=sys.stderr)
+            return 2
+        rc, out = _adb(args.serial, f"su -c '/system/bin/sys_cfg_ctl set-uptime {args.pkg} {args.value}' 2>/dev/null || /system/bin/sys_cfg_ctl set-uptime {args.pkg} {args.value}")
+        print(out)
+        return rc
+    if args.set_val is not None:
+        val = args.set_val.strip()
+        if val in ("off", "0"):
+            mode, sec = "off", "0"
+        elif val == "random":
+            import random
+            mode, sec = "random", str(random.randint(86400, 604800))
+        elif val.isdigit() and int(val) < 315360000:
+            mode, sec = "custom", val
+        else:
+            print(f"ERR: invalid uptime value '{val}' (use off | random | <seconds>)", file=sys.stderr)
+            return 2
+        sh = (
+            f"settings put global rom_stealth_uptime_mode {mode} && "
+            f"settings put global rom_stealth_uptime_offset_sec {sec} && "
+            f"(setprop persist.sys.rom_stealth.uptime_off {sec} 2>/dev/null || true) && "
+            f"echo GLOBAL_UPTIME_SET:{mode}:{sec}"
+        )
+        rc, out = _adb(args.serial, sh)
+        print(out)
+        return rc
+    sh = (
+        "echo mode=$(settings get global rom_stealth_uptime_mode) ; "
+        "echo offset_sec=$(settings get global rom_stealth_uptime_offset_sec) ; "
+        "echo prop=$(getprop persist.sys.rom_stealth.uptime_off) ; "
+        "echo host_uptime=$(cat /proc/uptime)"
+    )
+    rc, out = _adb(args.serial, sh)
+    print(out)
+    return rc
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="ROM Stealth modular installer, auditor, and verifier")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -413,6 +453,13 @@ def main() -> int:
     p_ota.add_argument("output")
     p_ota.add_argument("--oem", default="google", help="OEM key from config/oem_signers.json (xiaomi, samsung, oppo, google, ...)")
     p_ota.set_defaults(func=cmd_gen_otacerts)
+
+    p_up = sub.add_parser("uptime", help="Get or change global/per-app ROM Stealth uptime offset via ADB")
+    p_up.add_argument("--serial", default=None)
+    p_up.add_argument("--set", dest="set_val", default=None, help="Set global uptime offset: off | random | <seconds>")
+    p_up.add_argument("--pkg", default=None, help="Set per-app uptime offset for package")
+    p_up.add_argument("value", nargs="?", default=None, help="Value when --pkg is given: off | random | <seconds>")
+    p_up.set_defaults(func=cmd_uptime)
 
     args = ap.parse_args()
     return args.func(args)

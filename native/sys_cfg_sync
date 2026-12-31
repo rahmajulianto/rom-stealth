@@ -11,7 +11,7 @@ refresh_priority_uid_filter() {
     [ -x "$SUSFS" ] || return 0
     EXTRA_HID="$(settings get secure rom_stealth_hidden_packages 2>/dev/null | tr -d "\r\n")"
     [ "$EXTRA_HID" = "null" ] && EXTRA_HID=""
-    PRIO_CAND="com.android.stealthprofiles,com.nusantara.stealthlocation,com.resukisu.resukisu,com.resukisu.resukisu.dev,org.bakasu.bakasu,com.rrr333nnn333.breksu,me.weishu.kernelsu,com.rifsxd.ksunext,com.sukisu.ultra,com.sukisu.nova,com.topjohnwu.magisk,io.github.vvb2060.magisk,me.bmax.apatch,org.lsposed.manager,io.github.lsposed.manager,org.lsposed.lspatch,de.robv.android.xposed.installer,com.tsng.hidemyapplist,org.frknkrc44.hma_oss,bin.mt.plus,com.termux,com.termux.api,moe.shizuku.privileged.api${EXTRA_HID:+,$EXTRA_HID}"
+    PRIO_CAND="com.android.stealthprofiles,com.nusantara.stealthlocation,com.resukisu.resukisu,com.resukisu.resukisu.dev,org.bakasu.bakasu,me.yuki.fina,me.yuki.fina.pr,com.rrr333nnn333.breksu,me.weishu.kernelsu,com.rifsxd.ksunext,com.sukisu.ultra,com.sukisu.nova,com.topjohnwu.magisk,io.github.vvb2060.magisk,me.bmax.apatch,org.lsposed.manager,io.github.lsposed.manager,org.lsposed.lspatch,de.robv.android.xposed.installer,com.tsng.hidemyapplist,org.frknkrc44.hma_oss,bin.mt.plus,com.termux,com.termux.api,moe.shizuku.privileged.api${EXTRA_HID:+,$EXTRA_HID}"
     PKGS="$(pm list packages -U 2>/dev/null | awk -F'[: ]+' -v cand=",$PRIO_CAND," '$4 >= 10000 && index(cand, "," $2 ",") > 0 {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')"
     if [ -n "$PKGS" ]; then
         "$SUSFS" set_priority_uid_filter "$PKGS" >/dev/null 2>&1
@@ -46,6 +46,11 @@ apply_brene_susfs() {
         /data/recovery \
         /storage/emulated/0/Fox \
         /storage/emulated/0/TWRP \
+        /storage/emulated/0/OrangeFox \
+        /storage/emulated/0/XBackup \
+        /storage/emulated/0/data/com.termux \
+        /storage/emulated/0/v398_test_apks \
+        /storage/emulated/0/v398_backup_cfg \
         /vendor/bin/install-recovery.sh \
         /system/bin/install-recovery.sh \
         /system/addon.d \
@@ -81,6 +86,11 @@ apply_brene_susfs() {
     done
     "$SUSFS" add_sus_kstat_statically /data/local/tmp 100 default default 4096 default default default default default default 8 4096 >/dev/null 2>&1
 
+    # Hide flashed ROM/GApps/Magisk/TWRP artifacts in /sdcard/Download (Grab/Shopee scanner hardening)
+    for dlf in /storage/emulated/0/Download/*Nusantara*                /storage/emulated/0/Download/*GApps*                /storage/emulated/0/Download/*partial_twrp*                /storage/emulated/0/Download/*magisk*                /storage/emulated/0/Download/*twrp*                /storage/emulated/0/Download/*TWRP* /storage/emulated/0/Download/*FinaSU* /storage/emulated/0/Download/*finasu*; do
+        [ -e "$dlf" ] && "$SUSFS" add_sus_path_loop "$dlf" >/dev/null 2>&1
+    done
+
     # Hide suspicious PTYs (BRENE)
     for n in 0 1 2 3 4 5; do
         [ -e "/dev/pts/$n" ] && "$SUSFS" add_sus_path_loop "/dev/pts/$n" >/dev/null 2>&1
@@ -94,7 +104,7 @@ apply_brene_susfs() {
            /storage/emulated/0/Android/data/..5.u.S \
            /storage/emulated/0/Android/media/..5.u.S \
            /storage/emulated/0/Android/obb/..5.u.S 2>/dev/null
-    for mgr in com.rrr333nnn333.breksu me.weishu.kernelsu com.rifsxd.ksunext com.resukisu.resukisu com.resukisu.resukisu.dev com.sukisu.ultra com.sukisu.nova org.bakasu.bakasu; do
+    for mgr in com.rrr333nnn333.breksu me.weishu.kernelsu com.rifsxd.ksunext com.resukisu.resukisu com.resukisu.resukisu.dev com.sukisu.ultra com.sukisu.nova org.bakasu.bakasu me.yuki.fina me.yuki.fina.pr; do
         rm -rf "/storage/emulated/0/Android/data/$mgr" \
                "/storage/emulated/0/Android/media/$mgr" \
                "/storage/emulated/0/Android/obb/$mgr" 2>/dev/null
@@ -185,6 +195,37 @@ if [ "$CUR_PERF_PROP" != "$PERF_MODE" ]; then
     setprop persist.sys.rom_stealth.perf_mode "$PERF_MODE" 2>/dev/null || true
 fi
 
+
+# Sync persisted global uptime offset to /proc/stealth_uid_map (off | random | custom)
+sync_global_uptime_boot() {
+    local UMODE UOFF RNUM
+    UMODE="$(settings get global rom_stealth_uptime_mode 2>/dev/null | tr -d "\r\n")"
+    case "$UMODE" in
+        random)
+            RNUM="$(od -An -N3 -tu4 /dev/urandom 2>/dev/null | tr -dc '0-9')"
+            [ -n "$RNUM" ] || RNUM="172800"
+            UOFF=$(( (RNUM % 518400) + 86400 ))
+            settings put global rom_stealth_uptime_offset_sec "$UOFF" >/dev/null 2>&1
+            ;;
+        custom)
+            UOFF="$(settings get global rom_stealth_uptime_offset_sec 2>/dev/null | tr -d "\r\n")"
+            case "$UOFF" in
+                ''|null|*[!0-9]*) UOFF="0" ;;
+                *) [ "$UOFF" -ge 315360000 ] 2>/dev/null && UOFF="0" ;;
+            esac
+            ;;
+        *)
+            UOFF="0"
+            ;;
+    esac
+    setprop persist.sys.rom_stealth.uptime_off "$UOFF" 2>/dev/null || true
+    if [ -w /proc/stealth_uid_map ]; then
+        printf 'global_uptime:%s\n' "$UOFF" > /proc/stealth_uid_map 2>/dev/null
+    fi
+    LAST_UPTIME_PROP="$UOFF"
+}
+sync_global_uptime_boot
+
 LAST_PKG_CNT="$(pm list packages -3 2>/dev/null | wc -l)"
 PKG_TICK=0
 BURST=0
@@ -197,6 +238,18 @@ while true; do
         BURST=$((BURST - 1))
         sleep 0.15
     else
+        CUR_UP_PROP="$(getprop persist.sys.rom_stealth.uptime_off 2>/dev/null | tr -d "\r\n")"
+        if [ -n "$CUR_UP_PROP" ] && [ "$CUR_UP_PROP" != "$LAST_UPTIME_PROP" ]; then
+            case "$CUR_UP_PROP" in
+                *[!0-9]*) ;;
+                *)
+                    if [ "$CUR_UP_PROP" -lt 315360000 ] 2>/dev/null && [ -w /proc/stealth_uid_map ]; then
+                        printf 'global_uptime:%s\n' "$CUR_UP_PROP" > /proc/stealth_uid_map 2>/dev/null
+                        LAST_UPTIME_PROP="$CUR_UP_PROP"
+                    fi
+                    ;;
+            esac
+        fi
         PKG_TICK=$((PKG_TICK + 1))
         if [ "$PKG_TICK" -ge 15 ]; then
             PKG_TICK=0

@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -51,15 +52,17 @@ public class AppProfileDetailActivity extends Activity {
     private TextView mBusyText;
     private LinearLayout mErrorBox;
     private LinearLayout mProfileList;
-    private Switch mSwNative;
-    private Switch mSwHideApps;
-    private Switch mSwStrictApps;
-    private Switch mSwClip;
-    private Switch mSwGoogleAccounts;
-    private Switch mSwCustomTabs;
-    private Switch mSwStorage;
+    private UiKit.ChristmasSwitch mSwNative;
+    private UiKit.ChristmasSwitch mSwHideApps;
+    private UiKit.ChristmasSwitch mSwStrictApps;
+    private UiKit.ChristmasSwitch mSwClip;
+    private UiKit.ChristmasSwitch mSwGoogleAccounts;
+    private UiKit.ChristmasSwitch mSwCustomTabs;
+    private UiKit.ChristmasSwitch mSwStorage;
     private TextView mTvInstallerVal;
     private String mCurrentInstaller = "system";
+    private TextView mTvUptimeVal;
+    private long mCurrentUptimeOff = 0L;
     private TextView mBtnNewProfile;
     private TextView mBtnPreset;
     private TextView mBtnRegen;
@@ -108,7 +111,7 @@ public class AppProfileDetailActivity extends Activity {
         outer.setBackgroundColor(ui.bg);
 
         outer.addView(ui.makeTopBar(this, mLabel != null ? mLabel : mPkg, null));
-        outer.addView(ui.makeDivider());
+        outer.addView(ui.makeGoldDivider());
 
         // Busy indicator bar (hidden when idle)
         mBusyBar = new LinearLayout(this);
@@ -147,7 +150,7 @@ public class AppProfileDetailActivity extends Activity {
         LinearLayout heroCard = new LinearLayout(this);
         heroCard.setOrientation(LinearLayout.VERTICAL);
         heroCard.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18));
-        heroCard.setBackground(ui.roundedSurface(ui.cardBg, 0, 24));
+        heroCard.setBackground(ui.roundedSurface(ui.cardBg, ui.divider, 24));
 
         LinearLayout heroHeader = new LinearLayout(this);
         heroHeader.setOrientation(LinearLayout.HORIZONTAL);
@@ -197,11 +200,14 @@ public class AppProfileDetailActivity extends Activity {
         root.addView(heroWrap);
         root.addView(ui.makeDivider());
 
-        // Section 1: Isolated Profiles (Non-Destructive)
-        root.addView(ui.makeSectionHeader("ISOLATED PROFILES"));
-        mProfileList = new LinearLayout(this);
-        mProfileList.setOrientation(LinearLayout.VERTICAL);
-        root.addView(mProfileList);
+        // Section 1: Isolated Profiles (24dp Christmas MD3 card)
+        root.addView(ui.makeSectionHeader("Isolated Profiles"));
+        LinearLayout profCardWrap = new LinearLayout(this);
+        profCardWrap.setOrientation(LinearLayout.VERTICAL);
+        profCardWrap.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        mProfileList = ui.makeCard();
+        profCardWrap.addView(mProfileList);
+        root.addView(profCardWrap);
 
         LinearLayout profBtns = new LinearLayout(this);
         profBtns.setOrientation(LinearLayout.HORIZONTAL);
@@ -223,22 +229,33 @@ public class AppProfileDetailActivity extends Activity {
         root.addView(profBtns);
         root.addView(ui.makeDivider());
 
-        // Section 2: Privacy Isolation (Native CEOS Settings Preference Rows)
-        root.addView(ui.makeSectionHeader("PRIVACY ISOLATION"));
-        mSwNative = addSwitchRow(root, "Deep Native Property Sync", "Syncs C/C++ getprop & kernel /proc identity", "DEEP_NATIVE");
-        mSwHideApps = addSwitchRow(root, "Isolate Installed Apps", "Enrolls app in ROM Stealth Hide AppList", "HIDE_APPS");
-        mSwStrictApps = addSwitchRow(root, "Isolate All User Apps", "Hides all other installed user apps (keeps system & Google Play Services)", "STRICT_APPLIST");
-        mSwClip = addSwitchRow(root, "Block Background Clipboard", "Denies READ_CLIPBOARD via AppOps", "CLIP_GUARD");
-        mSwGoogleAccounts = addSwitchRow(root, "Isolate Google Accounts", "Hides host com.google accounts & isolates GAID/AppSetId/GSF per profile", "ISOLATE_GOOGLE");
-        mSwCustomTabs = addSwitchRow(root, "Isolate Custom Tabs", "Hides Chrome Custom Tabs so web logins stay inside app WebView", "ISOLATE_CUSTOM_TABS");
-        mSwStorage = addSwitchRow(root, "Isolate Public Storage", "Blocks shared /sdcard access & MANAGE_EXTERNAL_STORAGE (keeps Android/data & Photo Picker)", "STORAGE_ISOLATION");
+        // Section 2: Privacy Isolation (24dp grouped Christmas card with v38 Christmas switches)
+        root.addView(ui.makeSectionHeader("Privacy Isolation"));
+        LinearLayout privWrap = new LinearLayout(this);
+        privWrap.setOrientation(LinearLayout.VERTICAL);
+        privWrap.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(14));
+        LinearLayout privCard = ui.makeCard();
+        mSwNative = addSwitchRow(privCard, "Deep Native Property Sync", "Syncs C/C++ getprop & kernel /proc identity", "DEEP_NATIVE");
+        privCard.addView(ui.makeDivider());
+        mSwHideApps = addSwitchRow(privCard, "Isolate Installed Apps", "Enrolls app in ROM Stealth Hide AppList", "HIDE_APPS");
+        privCard.addView(ui.makeDivider());
+        mSwStrictApps = addSwitchRow(privCard, "Isolate All User Apps", "Hides all other installed user apps (keeps system & Google Play Services)", "STRICT_APPLIST");
+        privCard.addView(ui.makeDivider());
+        mSwClip = addSwitchRow(privCard, "Block Background Clipboard", "Denies READ_CLIPBOARD via AppOps", "CLIP_GUARD");
+        privCard.addView(ui.makeDivider());
+        mSwGoogleAccounts = addSwitchRow(privCard, "Isolate Google Accounts", "Hides host com.google accounts & isolates GAID/AppSetId/GSF per profile", "ISOLATE_GOOGLE");
+        privCard.addView(ui.makeDivider());
+        mSwCustomTabs = addSwitchRow(privCard, "Isolate Custom Tabs", "Hides Chrome Custom Tabs so web logins stay inside app WebView", "ISOLATE_CUSTOM_TABS");
+        privCard.addView(ui.makeDivider());
+        mSwStorage = addSwitchRow(privCard, "Isolate Public Storage", "Blocks shared /sdcard access & MANAGE_EXTERNAL_STORAGE (keeps Android/data & Photo Picker)", "STORAGE_ISOLATION");
+        privCard.addView(ui.makeDivider());
 
         // Install Source row (Play Store / Huawei AppGallery / OEM stores)
         LinearLayout instRow = new LinearLayout(this);
         instRow.setOrientation(LinearLayout.HORIZONTAL);
         instRow.setGravity(Gravity.CENTER_VERTICAL);
         instRow.setMinimumHeight(ui.dp(64));
-        instRow.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        instRow.setPadding(ui.dp(18), ui.dp(12), ui.dp(16), ui.dp(12));
         instRow.setClickable(true);
         instRow.setFocusable(true);
         LinearLayout instCol = new LinearLayout(this);
@@ -246,12 +263,13 @@ public class AppProfileDetailActivity extends Activity {
         TextView instTitle = new TextView(this);
         instTitle.setText("Install Source (Store)");
         instTitle.setTextColor(ui.textPrimary);
-        instTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        instTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        instTitle.setTypeface(null, Typeface.BOLD);
         instCol.addView(instTitle);
         mTvInstallerVal = new TextView(this);
         mTvInstallerVal.setText("System Default");
         mTvInstallerVal.setTextColor(ui.textSecondary);
-        mTvInstallerVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        mTvInstallerVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         mTvInstallerVal.setPadding(0, ui.dp(2), 0, 0);
         instCol.addView(mTvInstallerVal);
         instRow.addView(instCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -260,11 +278,42 @@ public class AppProfileDetailActivity extends Activity {
         instRow.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (!mBusy) showInstallerDialog(); }
         });
-        root.addView(instRow);
-        root.addView(ui.makeDivider());
+        privCard.addView(instRow);
+        privCard.addView(ui.makeDivider());
+
+        // Per-profile Uptime Offset row
+        LinearLayout upRow = new LinearLayout(this);
+        upRow.setOrientation(LinearLayout.HORIZONTAL);
+        upRow.setGravity(Gravity.CENTER_VERTICAL);
+        upRow.setMinimumHeight(ui.dp(64));
+        upRow.setPadding(ui.dp(18), ui.dp(12), ui.dp(16), ui.dp(12));
+        upRow.setClickable(true);
+        upRow.setFocusable(true);
+        LinearLayout upCol = new LinearLayout(this);
+        upCol.setOrientation(LinearLayout.VERTICAL);
+        TextView upTitle = new TextView(this);
+        upTitle.setText("Uptime Offset (Per-App)");
+        upTitle.setTextColor(ui.textPrimary);
+        upTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        upTitle.setTypeface(null, Typeface.BOLD);
+        upCol.addView(upTitle);
+        mTvUptimeVal = new TextView(this);
+        mTvUptimeVal.setText("Use Global / Real (0)");
+        mTvUptimeVal.setTextColor(ui.textSecondary);
+        mTvUptimeVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mTvUptimeVal.setPadding(0, ui.dp(2), 0, 0);
+        upCol.addView(mTvUptimeVal);
+        upRow.addView(upCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        upRow.addView(ui.makeSoftBadge("CHANGE", false));
+        upRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!mBusy) showUptimeDialog(); }
+        });
+        privCard.addView(upRow);
+        privWrap.addView(privCard);
+        root.addView(privWrap);
 
         // Section 3: Quick Actions
-        root.addView(ui.makeSectionHeader("ACTIONS"));
+        root.addView(ui.makeSectionHeader("Actions"));
         LinearLayout actRow = new LinearLayout(this);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         actRow.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(8));
@@ -360,37 +409,38 @@ public class AppProfileDetailActivity extends Activity {
         mChipGrid.addView(row2);
     }
 
-    private Switch addSwitchRow(LinearLayout parent, final String title, String sub, final String key) {
+    private UiKit.ChristmasSwitch addSwitchRow(LinearLayout parent, final String title, String sub, final String key) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(ui.dp(64));
-        row.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        row.setMinimumHeight(ui.dp(62));
+        row.setPadding(ui.dp(18), ui.dp(11), ui.dp(14), ui.dp(11));
         row.setClickable(true);
         row.setFocusable(true);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(0, 0, ui.dp(14), 0);
+        col.setPadding(0, 0, ui.dp(12), 0);
 
         TextView t1 = new TextView(this);
         t1.setText(title);
         t1.setTextColor(ui.textPrimary);
-        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t1.setTypeface(null, Typeface.BOLD);
         col.addView(t1);
 
         TextView t2 = new TextView(this);
         t2.setText(sub);
         t2.setTextColor(ui.textSecondary);
-        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         t2.setPadding(0, ui.dp(2), 0, 0);
         col.addView(t2);
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        final Switch sw = new Switch(this);
-        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+        final UiKit.ChristmasSwitch sw = new UiKit.ChristmasSwitch(this, ui);
+        sw.setOnCheckedChangeListener(new UiKit.ChristmasSwitch.OnCheckedChangeListener() {
             @Override
-            public void onCheckedChanged(CompoundButton b, boolean checked) {
+            public void onCheckedChanged(UiKit.ChristmasSwitch b, boolean checked) {
                 if (mSuppressEvents) return;
                 runCtl("set-flag " + mPkg + " " + key + " " + (checked ? "1" : "0"),
                     "Updating " + title + "...",
@@ -508,16 +558,16 @@ public class AppProfileDetailActivity extends Activity {
         boolean spoofed = isProtected && !"stock".equals(mCurrentPreset);
         if (spoofed) {
             mHeroBadge.setText("SPOOFED");
-            mHeroBadge.setTextColor(ui.accentSoftText);
-            mHeroBadge.setBackground(ui.roundedSurface(ui.accentSoftBg, 0, 14));
+            mHeroBadge.setTextColor(ui.goodText);
+            mHeroBadge.setBackground(ui.roundedSurface(ui.goodBg, 0, 12));
         } else if (isProtected) {
             mHeroBadge.setText("ISOLATED");
-            mHeroBadge.setTextColor(ui.accentSoftText);
-            mHeroBadge.setBackground(ui.roundedSurface(ui.accentSoftBg, 0, 14));
+            mHeroBadge.setTextColor(ui.goodText);
+            mHeroBadge.setBackground(ui.roundedSurface(ui.goodBg, 0, 12));
         } else {
             mHeroBadge.setText("STOCK");
             mHeroBadge.setTextColor(ui.neutralPillText);
-            mHeroBadge.setBackground(ui.roundedSurface(ui.neutralPillBg, 0, 14));
+            mHeroBadge.setBackground(ui.roundedSurface(ui.neutralPillBg, 0, 12));
         }
 
         String hwShort = cpuHw.replace("Qualcomm_Technologies,_Inc_", "").replace('_', ' ');
@@ -601,17 +651,24 @@ public class AppProfileDetailActivity extends Activity {
             mProfileList.addView(row);
         }
 
-        mSwNative.setChecked("1".equals(st.get("DEEP_NATIVE")));
-        mSwHideApps.setChecked("1".equals(st.get("HIDE_APPS")));
-        if (mSwStrictApps != null) mSwStrictApps.setChecked(!"0".equals(st.get("STRICT_APPLIST")));
-        mSwClip.setChecked("1".equals(st.get("CLIP_GUARD")));
-        if (mSwGoogleAccounts != null) mSwGoogleAccounts.setChecked(!"0".equals(st.get("ISOLATE_GOOGLE")));
-        if (mSwCustomTabs != null) mSwCustomTabs.setChecked("1".equals(st.get("ISOLATE_CUSTOM_TABS")));
-        if (mSwStorage != null) mSwStorage.setChecked(!"0".equals(st.get("STORAGE_ISOLATION")));
+        mSwNative.setCheckedSilent("1".equals(st.get("DEEP_NATIVE")));
+        mSwHideApps.setCheckedSilent("1".equals(st.get("HIDE_APPS")));
+        if (mSwStrictApps != null) mSwStrictApps.setCheckedSilent(!"0".equals(st.get("STRICT_APPLIST")));
+        mSwClip.setCheckedSilent("1".equals(st.get("CLIP_GUARD")));
+        if (mSwGoogleAccounts != null) mSwGoogleAccounts.setCheckedSilent(!"0".equals(st.get("ISOLATE_GOOGLE")));
+        if (mSwCustomTabs != null) mSwCustomTabs.setCheckedSilent("1".equals(st.get("ISOLATE_CUSTOM_TABS")));
+        if (mSwStorage != null) mSwStorage.setCheckedSilent(!"0".equals(st.get("STORAGE_ISOLATION")));
         mCurrentInstaller = (st.containsKey("INSTALLER_PKG") && !TextUtils.isEmpty(st.get("INSTALLER_PKG")))
                 ? st.get("INSTALLER_PKG") : "system";
         if (mTvInstallerVal != null) {
             mTvInstallerVal.setText(formatInstallerLabel(mCurrentInstaller));
+        }
+        mCurrentUptimeOff = 0L;
+        if (st.containsKey("UPTIME_OFF") && !TextUtils.isEmpty(st.get("UPTIME_OFF"))) {
+            try { mCurrentUptimeOff = Long.parseLong(st.get("UPTIME_OFF").trim()); } catch (Throwable ignored) {}
+        }
+        if (mTvUptimeVal != null) {
+            mTvUptimeVal.setText(formatUptimeOffset(mCurrentUptimeOff));
         }
 
         mSuppressEvents = false;
@@ -651,18 +708,148 @@ public class AppProfileDetailActivity extends Activity {
         for (int i = 0; i < values.length; i++) {
             if (values[i].equals(mCurrentInstaller)) { cur = i; break; }
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Install Source (getInstallerPackageName)")
-                .setSingleChoiceItems(labels, cur, new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int which) {
-                        d.dismiss();
-                        runCtl("set-flag " + mPkg + " INSTALLER_PKG " + values[which],
-                                "Updating install source...",
-                                "Install Source: " + labels[which]);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        LinearLayout listCard = ui.makeCard();
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            final boolean isSel = (i == cur);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ui.dp(16), ui.dp(12), ui.dp(14), ui.dp(12));
+            row.setClickable(true);
+            row.setFocusable(true);
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setTextColor(isSel ? ui.accentText : ui.textPrimary);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tv.setTypeface(null, isSel ? Typeface.BOLD : Typeface.NORMAL);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (isSel) {
+                row.addView(ui.makeSoftBadge("ACTIVE", true));
+            }
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (dlgRef[0] != null) dlgRef[0].dismiss();
+                    runCtl("set-flag " + mPkg + " INSTALLER_PKG " + values[idx],
+                            "Updating install source...",
+                            "Install Source: " + labels[idx]);
+                }
+            });
+            listCard.addView(row);
+            if (i < labels.length - 1) listCard.addView(ui.makeDivider());
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(listCard);
+        dlgRef[0] = ui.showMd3Dialog(this, "Install Source",
+                "Override getInstallerPackageName for this app.", sv, null, false, null);
+    }
+
+    private static String formatUptimeOffset(long sec) {
+        if (sec <= 0L) return "Use Global / Real (0)";
+        long d = sec / 86400L;
+        long h = (sec % 86400L) / 3600L;
+        long m = (sec % 3600L) / 60L;
+        StringBuilder sb = new StringBuilder("+");
+        if (d > 0L) sb.append(d).append("d ");
+        if (h > 0L || d > 0L) sb.append(h).append("h ");
+        sb.append(m).append("m (").append(sec).append("s)");
+        return sb.toString();
+    }
+
+    private void showUptimeDialog() {
+        final String[] labels = new String[] {
+            "Use Global / Real (0)",
+            "Randomize (1 to 7 days)",
+            "+2 Hours (7200s)",
+            "+12 Hours (43200s)",
+            "+1 Day (86400s)",
+            "+3 Days (259200s)",
+            "+7 Days (604800s)"
+        };
+        final String[] cmdVals = new String[] {
+            "0", "random", "7200", "43200", "86400", "259200", "604800"
+        };
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout listCard = ui.makeCard();
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean isSel = (i == 0 && mCurrentUptimeOff == 0L)
+                    || (i >= 2 && String.valueOf(mCurrentUptimeOff).equals(cmdVals[i]));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ui.dp(16), ui.dp(12), ui.dp(14), ui.dp(12));
+            row.setClickable(true);
+            row.setFocusable(true);
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setTextColor(isSel ? ui.accentText : ui.textPrimary);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tv.setTypeface(null, isSel ? Typeface.BOLD : Typeface.NORMAL);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (isSel) row.addView(ui.makeSoftBadge("ACTIVE", true));
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (dlgRef[0] != null) dlgRef[0].dismiss();
+                    runCtl("set-uptime " + mPkg + " " + cmdVals[idx],
+                            "Updating profile uptime...",
+                            "Uptime Offset: " + labels[idx]);
+                }
+            });
+            listCard.addView(row);
+            if (i < labels.length - 1) listCard.addView(ui.makeDivider());
+        }
+        LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lcLp.bottomMargin = ui.dp(12);
+        body.addView(listCard, lcLp);
+
+        LinearLayout customRow = new LinearLayout(this);
+        customRow.setOrientation(LinearLayout.HORIZONTAL);
+        customRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText etHrs = new EditText(this);
+        etHrs.setHint("Custom hours (0..8760)");
+        etHrs.setHintTextColor(ui.textSecondary);
+        etHrs.setTextColor(ui.textPrimary);
+        etHrs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        etHrs.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etHrs.setSingleLine(true);
+        etHrs.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        etHrs.setBackground(ui.roundedSurface(ui.cardBg, ui.chipBorder, 14));
+        if (mCurrentUptimeOff > 0L) etHrs.setText(String.valueOf(Math.max(1L, mCurrentUptimeOff / 3600L)));
+        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        eLp.rightMargin = ui.dp(8);
+        customRow.addView(etHrs, eLp);
+
+        TextView btnApply = ui.makePillButton("Apply", 1);
+        btnApply.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String raw = etHrs.getText() != null ? etHrs.getText().toString().trim() : "";
+                long hrs = -1L;
+                try { hrs = Long.parseLong(raw); } catch (Throwable ignored) {}
+                if (hrs < 0L || hrs > 8760L) {
+                    Toast.makeText(AppProfileDetailActivity.this, "Enter hours between 0 and 8760", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                long sec = hrs * 3600L;
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                runCtl("set-uptime " + mPkg + " " + sec,
+                        "Updating profile uptime...",
+                        sec == 0L ? "Uptime set to Global / Real" : ("Uptime offset: +" + hrs + "h"));
+            }
+        });
+        customRow.addView(btnApply);
+        body.addView(customRow);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(body);
+        dlgRef[0] = ui.showMd3Dialog(this, "Uptime Offset (Per-App)",
+                "Overrides global uptime for this app's active profile across /proc/uptime, sysinfo & SystemClock.",
+                sv, null, false, null);
     }
 
     private void pinQuickSwitcherShortcut() {

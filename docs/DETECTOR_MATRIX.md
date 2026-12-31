@@ -96,3 +96,13 @@ This matrix records the exact detector checks verified live on Xiaomi Redmi Note
 | Tokopedia PIPO Probe (`X.ezD`) | `WifiManager.getDhcpInfo()`, `PowerProfile.getAveragePower("battery.capacity")`, `BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER` | Per-profile `getSpoofedDhcpInfo`, `getSpoofedBatteryCapacityMah`, and `adjustBatteryChargeCounter` in `StealthProfileHook.java` + framework hooks. |
 | Grab `libpsec.so` (`0x289c94`..`0x289ecc`, `sysfs`) | Hardware eMMC/SD CID (`/sys/class/block/mmcblk*/device/cid`) & `/sys/class/block/loop*/loop/backing_file` | `drivers/mmc/core/{mmc,sd}.c` (`rom_stealth_get_mmc_cid`) per-UID 128-bit CID + `drivers/block/loop.c` (`rom_stealth_loop_backing`) filtering `/data/adb`, `magisk`, `kernelsu`, `bakasu`, `apatch`, `modules`, `stealth`. |
 | Cross-Profile Residue & Cloud Restore (Grab / Credolab / Tokopedia) | `AccountManager.getUserData`/`setUserData`, cross-app `ContentProvider` queries/calls, Google Auto Backup (`AppBackupUtils`), `/sdcard/Android/{media,obb}` & public storage leftovers | Per-profile `namespaceAccountKey`, `shouldBlockCrossAppProvider`, `AppBackupUtils` exclusion for `rom_stealth_ssaid_*` packages, and `sys_cfg_ctl` full swap (`ext_media`/`ext_obb`) + `deep-clean`. |
+
+
+## v39.9 Live Verification — Duck Detector `2026.12.30-2c38fc8b342b (Build 1310)` + FinaSU v2.2.3
+
+Verified live on Redmi Note 7 (`lavender`, Android 10 API 29, Linux `4.4.302-perf #27`, `Enforcing`, FinaSU `v2.2.3-a10 (33475-7)` with **Built-in FolkZygisk Injected** + **Built-in Sui 13.5.4.3** + **SUSFS v2.4.0** + **BRENE**):
+
+- **Overall Status:** `CLEAR (OK)` — **`0 Danger`, `0 Warning`, `22 Ready`, `0 Pending`** (`Overview: Clear`).
+- **SELinux (Netlink socket context oracle, `app_zygote attr/current`, `ksu_types` A/B timing, and 45-query DirtySepolicy 2.2):** `CLEAR` (constant-time post-lookup `adbroot` rejection + dynamic `policydb` perm bit masking on `< 4.17`).
+- **Bootloader / Widevine DRM:** `CLEAR` (Java `MediaDrm` & NDK `AMediaDrm` `securityLevel` parity restored).
+- **LSPosed / Native Root / System Properties / Memory / Zygisk / Sui:** `0 Danger`, `0 Warning` (`Shell tmp inode=24/100`, `persist.sys.usb.config=mtp` across Reflection/getprop/libc, PID 1 `zygisk*` `TracerPid` masked, WebView 159 16KB-ELF alignment tail handled cleanly).

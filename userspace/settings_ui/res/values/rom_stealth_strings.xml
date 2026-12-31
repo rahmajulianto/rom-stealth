@@ -24,6 +24,8 @@
     <string name="rom_stealth_cat_system">Rescue &amp; Runtime</string>
     <string name="rom_stealth_auto_adb_title">Auto ADB &amp; Auto-Approve</string>
     <string name="rom_stealth_auto_adb_summary">Keep USB debugging on at boot and auto-authorize PC RSA keys (ro.adb.secure=1 kept)</string>
+    <string name="rom_stealth_uptime_change_title">Uptime Change</string>
+    <string name="rom_stealth_uptime_change_summary">Shift system uptime across /proc/uptime, sysinfo &amp; SystemClock for apps</string>
     <string name="rom_stealth_stay_awake_title">Stay Awake on USB</string>
     <string name="rom_stealth_stay_awake_summary">Keep screen awake while connected to USB/charging without enabling Developer Options</string>
     <string name="rom_stealth_status_title">Kernel &amp; Stealth Engine Status</string>

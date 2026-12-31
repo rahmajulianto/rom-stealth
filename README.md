@@ -1,5 +1,7 @@
 <div align="center">
 
+
+> **Latest Release — v39.9 (2026-12-31):** Full **FinaSU v2.2.3 + Built-in FolkZygisk + Built-in Sui + SUSFS v2.4.0** hardening verified live on `lavender` (Android 10, Linux `4.4.302-perf #27`) with **Duck Detector `2026.12.30 (Build 1310)` -> `0 Danger, 0 Warning, 22 Ready (Overview: Clear)`**, plus **Global & Per-App Uptime Change** (Kernel, CLI, Settings MD3 UI, and StealthProfiles UI).
 <img src="assets/banner.jpg" alt="ROM Stealth" width="100%" />
 
 # ROM Stealth
