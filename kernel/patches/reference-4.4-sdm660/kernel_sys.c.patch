@@ -1,57 +1,11 @@
 diff --git a/kernel/sys.c b/kernel/sys.c
-index c4f6cc34..155c56d1 100644
+index 2887f03b..133d8e81 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
-@@ -226,13 +226,15 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
- 		if (!who)
- 			uid = cred->uid;
- 		else if (!uid_eq(uid, cred->uid)) {
--#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
--			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
--				goto out_unlock;
--#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
- 			user = find_user(uid);
- 			if (!user)
- 				goto out_unlock;	/* No processes for this user */
-+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-+			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val)) {
-+				free_uid(user);
-+				goto out_unlock;
-+			}
-+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
- 		}
- 		do_each_thread(g, p) {
- 			if (uid_eq(task_uid(p), uid) && task_pid_vnr(p))
-@@ -266,12 +268,6 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
- 
- 	if (which > PRIO_USER || which < PRIO_PROCESS)
- 		return -EINVAL;
--	if (which == PRIO_USER && who >= 10000 &&
--	    ((u32)who % 100000U) != (from_kuid(&init_user_ns, current_uid()) % 100000U) &&
--	    (rom_stealth_is_strict_applist_current() ||
--	     (rom_stealth_is_hide_applist_current() &&
--	      rom_stealth_is_hidden_pkg_appid((u32)who % 100000U))))
--		return -ESRCH;
- 
- 	rcu_read_lock();
- 	read_lock(&tasklist_lock);
-@@ -304,13 +300,23 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
- 		if (!who)
- 			uid = cred->uid;
- 		else if (!uid_eq(uid, cred->uid)) {
--#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
--			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
--				goto out_unlock;
--#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
- 			user = find_user(uid);
- 			if (!user)
- 				goto out_unlock;	/* No processes for this user */
-+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-+			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val)) {
-+				free_uid(user);
-+				goto out_unlock;
-+			}
-+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+@@ -235,6 +235,14 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ 				goto out_unlock;
+ 			}
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 +			if (who >= 10000 &&
 +			    ((u32)who % 100000U) != (from_kuid(&init_user_ns, cred->uid) % 100000U) &&
 +			    (rom_stealth_is_strict_applist_current() ||
@@ -62,12 +16,4 @@ index c4f6cc34..155c56d1 100644
 +			}
  		}
  		do_each_thread(g, p) {
- 			if (uid_eq(task_uid(p), uid) && task_pid_vnr(p)) {
-@@ -2559,6 +2565,7 @@ static int do_sysinfo(struct sysinfo *info)
- 
- 	si_meminfo(info);
- 	si_swapinfo(info);
-+	rom_stealth_adjust_sysinfo(info);
- 
- 	/*
- 	 * If the sum of all the available memory (i.e. ram + swap)
+ 			if (uid_eq(task_uid(p), uid) && task_pid_vnr(p))

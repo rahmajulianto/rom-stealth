@@ -244,13 +244,7 @@ public final class RomStealthUiController {
         heroTitle.setTextColor(pal.ink);
         heroTitleRow.addView(heroTitle);
 
-        ImageView heroShield = new ImageView(ctx);
-        heroShield.setImageDrawable(new AlwaysStrongMd3.GlyphDrawable(
-                AlwaysStrongMd3.IC_SHIELD_CHECK, pal.accentSolid, 1.8f));
-        LinearLayout.LayoutParams hhLp = new LinearLayout.LayoutParams(
-                AlwaysStrongMd3.dp(ctx, 24), AlwaysStrongMd3.dp(ctx, 24));
-        hhLp.leftMargin = AlwaysStrongMd3.dp(ctx, 8);
-        heroTitleRow.addView(heroShield, hhLp);
+
         hero.addView(heroTitleRow);
 
         final TextView heroSub = new TextView(ctx);
@@ -260,53 +254,55 @@ public final class RomStealthUiController {
         hero.addView(heroSub);
         content.addView(hero);
 
-        // 2A. Engine Status Hero Card (matches AlwaysStrong Keybox status card)
+        // 2A. ArrowOS-HK Live System Telemetry Grid (4 real kernel/runtime readings)
         LinearLayout statusCard = AlwaysStrongMd3.makeCard(ctx, pal);
-        LinearLayout statusRow = new LinearLayout(ctx);
-        statusRow.setOrientation(LinearLayout.HORIZONTAL);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        statusRow.setPadding(AlwaysStrongMd3.dp(ctx, 18), AlwaysStrongMd3.dp(ctx, 15),
-                AlwaysStrongMd3.dp(ctx, 18), AlwaysStrongMd3.dp(ctx, 15));
+        statusCard.setPadding(AlwaysStrongMd3.dp(ctx, 14), AlwaysStrongMd3.dp(ctx, 14),
+                AlwaysStrongMd3.dp(ctx, 14), AlwaysStrongMd3.dp(ctx, 14));
 
-        final FrameLayout statusIconTile = AlwaysStrongMd3.makeSoftIconTile(
-                ctx, AlwaysStrongMd3.IC_SHIELD_CHECK, pal.goodSoft, pal.good, 36);
-        ((LinearLayout.LayoutParams) statusIconTile.getLayoutParams()).rightMargin =
-                AlwaysStrongMd3.dp(ctx, 12);
-        statusRow.addView(statusIconTile);
+        LinearLayout gridTop = new LinearLayout(ctx);
+        gridTop.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout gridBot = new LinearLayout(ctx);
+        gridBot.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams botLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        botLp.topMargin = AlwaysStrongMd3.dp(ctx, 8);
 
-        LinearLayout statusCol = new LinearLayout(ctx);
-        statusCol.setOrientation(LinearLayout.VERTICAL);
-        TextView statusTitle = new TextView(ctx);
-        statusTitle.setText("Kernel & Stealth Engine");
-        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        statusTitle.setTextColor(pal.ink);
-        statusCol.addView(statusTitle);
+        final TextView[] statVals = new TextView[4];
+        final String[] statLabels = new String[]{"SELinux", "Stealth Daemon", "Kernel", "Protection"};
+        for (int i = 0; i < 4; i++) {
+            LinearLayout cell = new LinearLayout(ctx);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setBackground(AlwaysStrongMd3.roundedRect(pal.field, 0, 0, AlwaysStrongMd3.dpf(ctx, 12)));
+            cell.setPadding(AlwaysStrongMd3.dp(ctx, 12), AlwaysStrongMd3.dp(ctx, 10),
+                    AlwaysStrongMd3.dp(ctx, 12), AlwaysStrongMd3.dp(ctx, 10));
 
-        final TextView statusDetail = new TextView(ctx);
-        statusDetail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusDetail.setTextColor(pal.sub);
-        statusDetail.setPadding(0, AlwaysStrongMd3.dp(ctx, 2), 0, 0);
-        statusCol.addView(statusDetail);
-        statusRow.addView(statusCol, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView lbl = new TextView(ctx);
+            lbl.setText(statLabels[i]);
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            lbl.setTextColor(pal.sub);
+            lbl.setSingleLine(true);
+            cell.addView(lbl);
 
-        LinearLayout checksRow = new LinearLayout(ctx);
-        checksRow.setOrientation(LinearLayout.HORIZONTAL);
-        checksRow.setGravity(Gravity.CENTER_VERTICAL);
-        final AlwaysStrongMd3.GlyphDrawable[] engineChecks = new AlwaysStrongMd3.GlyphDrawable[3];
-        for (int i = 0; i < 3; i++) {
-            ImageView civ = new ImageView(ctx);
-            engineChecks[i] = new AlwaysStrongMd3.GlyphDrawable(
-                    AlwaysStrongMd3.IC_CHECK_CIRCLE, pal.track, 2.0f);
-            civ.setImageDrawable(engineChecks[i]);
+            TextView val = new TextView(ctx);
+            val.setText("...");
+            val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            val.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            val.setTextColor(pal.ink);
+            val.setSingleLine(true);
+            val.setEllipsize(TextUtils.TruncateAt.END);
+            val.setPadding(0, AlwaysStrongMd3.dp(ctx, 2), 0, 0);
+            cell.addView(val);
+            statVals[i] = val;
+
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    AlwaysStrongMd3.dp(ctx, 24), AlwaysStrongMd3.dp(ctx, 24));
-            if (i > 0) clp.leftMargin = AlwaysStrongMd3.dp(ctx, 5);
-            checksRow.addView(civ, clp);
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 2 == 0) clp.rightMargin = AlwaysStrongMd3.dp(ctx, 4);
+            else clp.leftMargin = AlwaysStrongMd3.dp(ctx, 4);
+            if (i < 2) gridTop.addView(cell, clp);
+            else gridBot.addView(cell, clp);
         }
-        statusRow.addView(checksRow);
-        statusCard.addView(statusRow);
+        statusCard.addView(gridTop);
+        statusCard.addView(gridBot, botLp);
         content.addView(statusCard);
 
         // 2B. Section: Play Integrity & Device Identity
@@ -507,7 +503,7 @@ public final class RomStealthUiController {
         content.addView(rescueCard);
 
         TextView footNote = new TextView(ctx);
-        footNote.setText("ROM Stealth · Nusantara EOL");
+        footNote.setText("ROM Stealth v40.0 · Nusantara EOL");
         footNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footNote.setTextColor(pal.sub);
         footNote.setGravity(Gravity.CENTER);
@@ -530,13 +526,15 @@ public final class RomStealthUiController {
             boolean daemonUp = "running".equals(svc);
             String krel = System.getProperty("os.version", "unknown");
 
-            heroSub.setText("SELinux " + se + " · Daemon " + svc);
-            statusDetail.setText("Kernel " + krel + " · SELinux " + se + " · Daemon " + svc);
-            engineChecks[0].setCheckColors(pal.checkGreen, pal.checkMark);
-            engineChecks[1].setCheckColors(enforcing ? pal.checkGreen : pal.track,
-                    enforcing ? pal.checkMark : pal.sub);
-            engineChecks[2].setCheckColors(daemonUp ? pal.checkGreen : pal.track,
-                    daemonUp ? pal.checkMark : pal.sub);
+            boolean autoProtNow = Settings.Secure.getInt(cr, RomStealth.KEY_AUTO_PROTECT_USER_APPS, 1) != 0;
+            heroSub.setText("Nusantara EOL v40.0 · FinaSU + SUSFS v2.4.0");
+            statVals[0].setText(se);
+            statVals[0].setTextColor(enforcing ? pal.good : pal.amber);
+            statVals[1].setText(daemonUp ? "Running" : "Stopped");
+            statVals[1].setTextColor(daemonUp ? pal.good : pal.danger);
+            statVals[2].setText(krel);
+            statVals[3].setText(autoProtNow ? "Auto (All Apps)" : "Manual Lists");
+            statVals[3].setTextColor(autoProtNow ? pal.accent : pal.sub);
 
             if (asSubRef[0] != null) {
                 asSubRef[0].setText(AlwaysStrongPrefsController.buildEntrySummary(ctx));

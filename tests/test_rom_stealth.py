@@ -2482,5 +2482,91 @@ class RomStealthTests(unittest.TestCase):
             self.assertEqual(aud.get("kernel.proc_smaps.webview_16k_align"), "OK")
             self.assertEqual(aud.get("kernel.finasu.selinux_hide"), "OK")
 
+    def test_v40_finasu_dedup_and_consistency_hooks(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kdir = root / "kernel/test/soc"
+            (kdir / "fs/proc").mkdir(parents=True)
+            (kdir / "kernel").mkdir(parents=True)
+            (kdir / "KernelSU/kernel/feature").mkdir(parents=True)
+            (kdir / "Makefile").write_text("VERSION = 4\nPATCHLEVEL = 4\nSUBLEVEL = 302\n", encoding="utf-8")
+            (kdir / "kernel/sys.c").write_text(
+                "#include <linux/syscalls.h>\n"
+                "SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)\n{\n"
+                "\t\t\tif (!user)\n\t\t\t\tgoto out_unlock;\t/* No processes for this user */\n"
+                "#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n"
+                "\t\t}\n\t\tdo_each_thread(g, p) {\n\t\t}\n}\n"
+                "SYSCALL_DEFINE2(getpriority, int, which, int, who)\n{\n"
+                "\tif (which > PRIO_USER || which < PRIO_PROCESS)\n\t\treturn -EINVAL;\n}\n",
+                encoding="utf-8",
+            )
+            (kdir / "fs/proc/version.c").write_text(
+                "#include <linux/fs.h>\n#include <linux/utsname.h>\n"
+                "static int version_proc_show(struct seq_file *m, void *v)\n{\n"
+                "\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);\n"
+                "\treturn 0;\n}\n",
+                encoding="utf-8",
+            )
+            (kdir / "fs/readdir.c").write_text(
+                "#include <linux/fs.h>\n"
+                "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS\n"
+                "static int filldir(struct dir_context *ctx, const char *name, int namlen, loff_t offset, u64 ino, unsigned int d_type) {\n"
+                "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n"
+                "\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n"
+                "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))\n\t\treturn -EFAULT;\n}\n"
+                "static int filldir64(struct dir_context *ctx, const char *name, int namlen, loff_t offset, u64 ino, unsigned int d_type) {\n"
+                "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n"
+                "\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n"
+                "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))\n\t\treturn -EFAULT;\n}\n",
+                encoding="utf-8",
+            )
+            (kdir / "fs/proc/task_mmu.c").write_text(
+                "#include <linux/mm.h>\n"
+                "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nextern void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode, dev_t *out_dev, unsigned long *out_ino);\n#endif\n"
+                "static void show_map_vma(struct seq_file *m, struct vm_area_struct *vma, int is_pid) {\n"
+                "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif\n}\n",
+                encoding="utf-8",
+            )
+            (kdir / "KernelSU/kernel/feature/avc_spoof.c").write_text(
+                "static int avc_spoof_set(u64 value) {\n"
+                "    if (READ_ONCE(avc_spoof_enabled))\n        return 0;\n}\n"
+                "void __init ksu_avc_spoof_init(void)\n{\n"
+                "    int ret = register_kprobe(&avc_spoof_probe);\n\n"
+                "    if (ret) {\n        pr_warn(\"avc_spoof: probe unavailable: %d\\n\", ret);\n        return;\n    }\n"
+                "    ret = ksu_register_feature_handler(&avc_spoof_handler);\n"
+                "    if (ret) {\n        unregister_kprobe(&avc_spoof_probe);\n        return;\n    }\n"
+                "    avc_spoof_registered = true;\n}\n",
+                encoding="utf-8",
+            )
+            env = detect_aosp_env(root, kdir)
+            r1 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            comps = (
+                "kernel.getpriority_uid",
+                "kernel.setpriority_uid",
+                "kernel.proc_version.susfs_extern",
+                "kernel.proc_version.show",
+                "kernel.fs_readdir.sus_kstat_extern",
+                "kernel.fs_readdir.adjust_inode",
+                "kernel.fs_readdir.adjust_inode64",
+                "kernel.proc_maps.sus_kstat_extern",
+                "kernel.proc_maps.adjust_inode",
+                "kernel.finasu.avc_spoof.dedup_set",
+                "kernel.finasu.avc_spoof.dedup_init",
+            )
+            for comp in comps:
+                self.assertEqual(r1.get(comp), "APPLIED", f"apply {comp} -> {r1.get(comp)}")
+            r2 = {r.component: r.status for r in apply_kernel(env, dry_run=False)}
+            for comp in comps:
+                self.assertEqual(r2.get(comp), "ALREADY", f"idempotent {comp} -> {r2.get(comp)}")
+            aud = {r.component: r.status for r in audit_kernel(env)}
+            for ac in (
+                "kernel.setpriority_uid",
+                "kernel.proc_version.susfs_uname",
+                "kernel.fs_readdir.sus_kstat_guard",
+                "kernel.proc_maps.sus_kstat_guard",
+                "kernel.finasu.avc_spoof.dedup",
+            ):
+                self.assertEqual(aud.get(ac), "OK", f"audit {ac} -> {aud.get(ac)}")
+
 if __name__ == "__main__":
     unittest.main()

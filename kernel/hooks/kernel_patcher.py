@@ -544,6 +544,26 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         dry_run=dry_run,
         reference_patch=f"{REF_DIR}/kernel_sys.c.patch",
     ))
+    if sys_c.is_file() and "SYSCALL_DEFINE3(setpriority" in sys_c.read_text(encoding="utf-8", errors="ignore"):
+        res.append(apply_anchor_variants(
+            sys_c,
+            "kernel.setpriority_uid",
+            "rom_stealth_setpriority_uid",
+            [
+                (
+                    "linux-4.4..6.12-setpriority-susfs",
+                    "#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n\t\t}\n\t\tdo_each_thread(g, p) {",
+                    "#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n\t\t\tif (who >= 10000 && /* rom_stealth_setpriority_uid */\n\t\t\t    ((u32)who % 100000U) != (from_kuid(&init_user_ns, cred->uid) % 100000U) &&\n\t\t\t    (rom_stealth_is_strict_applist_current() ||\n\t\t\t     (rom_stealth_is_hide_applist_current() &&\n\t\t\t      rom_stealth_is_hidden_pkg_appid((u32)who % 100000U)))) {\n\t\t\t\tfree_uid(user);\n\t\t\t\tgoto out_unlock;\n\t\t\t}\n\t\t}\n\t\tdo_each_thread(g, p) {",
+                ),
+                (
+                    "linux-4.4..6.12-setpriority-plain",
+                    "\t\t\tif (!user)\n\t\t\t\tgoto out_unlock;\t/* No processes for this user */\n\t\t}\n\t\tdo_each_thread(g, p) {",
+                    "\t\t\tif (!user)\n\t\t\t\tgoto out_unlock;\t/* No processes for this user */\n\t\t\tif (who >= 10000 && /* rom_stealth_setpriority_uid */\n\t\t\t    ((u32)who % 100000U) != (from_kuid(&init_user_ns, cred->uid) % 100000U) &&\n\t\t\t    (rom_stealth_is_strict_applist_current() ||\n\t\t\t     (rom_stealth_is_hide_applist_current() &&\n\t\t\t      rom_stealth_is_hidden_pkg_appid((u32)who % 100000U)))) {\n\t\t\t\tfree_uid(user);\n\t\t\t\tgoto out_unlock;\n\t\t\t}\n\t\t}\n\t\tdo_each_thread(g, p) {",
+                ),
+            ],
+            dry_run=dry_run,
+            reference_patch=f"{REF_DIR}/kernel_sys.c.patch",
+        ))
     res.append(apply_anchor_variants(
         sys_c,
         "kernel.prctl",
@@ -750,12 +770,24 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
         res.append(_add_include(pver_c, "kernel.proc_version", "#include <linux/rom_stealth.h>", ["#include <linux/uidgid.h>", "#include <linux/utsname.h>"], dry_run))
         res.append(apply_anchor_variants(
             pver_c,
-            "kernel.proc_version.show",
-            "rom_stealth_clean_version",
+            "kernel.proc_version.susfs_extern",
+            "susfs_is_uname_spoof_buffer_set",
             [
                 (
-                    "linux-4.4..6.12-version_proc_show",
-                    "\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);",
+                    "linux-4.4..6.12-version-susfs-extern",
+                    "#include <linux/utsname.h>",
+                    "#include <linux/utsname.h>\n#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n#include <linux/jump_label.h>\nextern struct static_key_false susfs_is_uname_spoof_buffer_set;\nextern void susfs_spoof_uname(struct new_utsname *tmp);\n#endif",
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            pver_c,
+            "kernel.proc_version.show",
+            "susfs_spoof_uname(&tmp);",
+            [
+                (
+                    "linux-4.4..6.12-version_proc_show-upgrade",
                     '\tif (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */\n'
                     '\t\tchar _vbuf[256];\n'
                     '\t\trom_stealth_format_proc_version(utsname()->sysname, utsname()->release,\n'
@@ -764,6 +796,42 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
                     '\t\treturn 0;\n'
                     '\t}\n'
                     '\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);',
+                    '\tstruct new_utsname tmp;\n\n'
+                    '\tdown_read(&uts_sem);\n'
+                    '\tmemcpy(&tmp, utsname(), sizeof(tmp));\n'
+                    '#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n'
+                    '\tif (static_branch_likely(&susfs_is_uname_spoof_buffer_set))\n'
+                    '\t\tsusfs_spoof_uname(&tmp);\n'
+                    '#endif\n'
+                    '\tup_read(&uts_sem);\n\n'
+                    '\tif (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */\n'
+                    '\t\tchar _vbuf[256];\n'
+                    '\t\trom_stealth_format_proc_version(tmp.sysname, tmp.release,\n'
+                    '\t\t\t\t\t\ttmp.version, _vbuf, sizeof(_vbuf));\n'
+                    '\t\tseq_puts(m, _vbuf);\n'
+                    '\t\treturn 0;\n'
+                    '\t}\n'
+                    '\tseq_printf(m, linux_proc_banner,\n\t\ttmp.sysname,\n\t\ttmp.release,\n\t\ttmp.version);',
+                ),
+                (
+                    "linux-4.4..6.12-version_proc_show",
+                    "\tseq_printf(m, linux_proc_banner,\n\t\tutsname()->sysname,\n\t\tutsname()->release,\n\t\tutsname()->version);",
+                    '\tstruct new_utsname tmp;\n\n'
+                    '\tdown_read(&uts_sem);\n'
+                    '\tmemcpy(&tmp, utsname(), sizeof(tmp));\n'
+                    '#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n'
+                    '\tif (static_branch_likely(&susfs_is_uname_spoof_buffer_set))\n'
+                    '\t\tsusfs_spoof_uname(&tmp);\n'
+                    '#endif\n'
+                    '\tup_read(&uts_sem);\n\n'
+                    '\tif (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */\n'
+                    '\t\tchar _vbuf[256];\n'
+                    '\t\trom_stealth_format_proc_version(tmp.sysname, tmp.release,\n'
+                    '\t\t\t\t\t\ttmp.version, _vbuf, sizeof(_vbuf));\n'
+                    '\t\tseq_puts(m, _vbuf);\n'
+                    '\t\treturn 0;\n'
+                    '\t}\n'
+                    '\tseq_printf(m, linux_proc_banner,\n\t\ttmp.sysname,\n\t\ttmp.release,\n\t\ttmp.version);',
                 ),
             ],
             dry_run=dry_run,
@@ -1254,17 +1322,42 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             reference_patch=f"{REF_DIR}/fs_namei.c.patch",
         ))
 
-    # 33. fs/readdir.c & fs/proc/task_mmu.c: per-UID deterministic inode isolation (v39.5, libbd-install.so)
+    # 33. fs/readdir.c & fs/proc/task_mmu.c: per-UID deterministic inode isolation with SUSFS sus_kstat precedence (v40.0)
     if rdir_c.is_file() and "buf->sb" in rdir_c.read_text(encoding="utf-8", errors="ignore"):
+        if "#include <linux/susfs_def.h>" in rdir_c.read_text(encoding="utf-8", errors="ignore"):
+            res.append(apply_anchor_variants(
+                rdir_c,
+                "kernel.fs_readdir.sus_kstat_extern",
+                "susfs_is_inode_sus_kstat",
+                [
+                    (
+                        "linux-4.4..6.12-readdir-susfs-extern",
+                        "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS",
+                        "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nextern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);\n#endif\n#endif // #ifdef CONFIG_KSU_SUSFS",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/fs_readdir.c.patch",
+            ))
         res.append(apply_anchor_variants(
             rdir_c,
             "kernel.fs_readdir.adjust_inode",
-            "rom_stealth_adjust_inode",
+            "d_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);",
             [
                 (
+                    "linux-4.4..6.12-susfs-filldir-upgrade-v40",
+                    "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                    "\t{\n\t\tbool rs_skip_ino = false;\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)\n\t\tinode = ilookup(buf->sb, ino);\n\t\tif (!inode) {\n\t\t\tgoto orig_flow;\n\t\t}\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\tif (susfs_is_inode_sus_path(inode)) {\n\t\t\tiput(inode);\n\t\t\treturn 0;\n\t\t}\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_skip_ino = true;\n\t\t}\n#endif\n\t\tiput(inode);\norig_flow:\n#endif\n\t\tif (!rs_skip_ino)\n\t\t\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n\t}\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                ),
+                (
                     "linux-4.4..6.12-susfs-filldir-adjust_inode",
+                    "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                    "\t{\n\t\tbool rs_skip_ino = false;\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)\n\t\tinode = ilookup(buf->sb, ino);\n\t\tif (!inode) {\n\t\t\tgoto orig_flow;\n\t\t}\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\tif (susfs_is_inode_sus_path(inode)) {\n\t\t\tiput(inode);\n\t\t\treturn 0;\n\t\t}\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_skip_ino = true;\n\t\t}\n#endif\n\t\tiput(inode);\norig_flow:\n#endif\n\t\tif (!rs_skip_ino)\n\t\t\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n\t}\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                ),
+                (
+                    "linux-4.4..6.12-susfs-filldir-origflow-fallback",
                     "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
-                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\td_ino = (unsigned long)rom_stealth_adjust_inode(buf->sb, ino);\n\tdirent = buf->current_dir;\n\tif (__put_user(d_ino, &dirent->d_ino))",
                 ),
             ],
             dry_run=dry_run,
@@ -1276,9 +1369,19 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             "ino = rom_stealth_adjust_inode(buf->sb, ino);",
             [
                 (
+                    "linux-4.4..6.12-susfs-filldir64-upgrade-v40",
+                    "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tino = rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                    "\t{\n\t\tbool rs_skip_ino = false;\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)\n\t\tinode = ilookup(buf->sb, ino);\n\t\tif (!inode) {\n\t\t\tgoto orig_flow;\n\t\t}\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\tif (susfs_is_inode_sus_path(inode)) {\n\t\t\tiput(inode);\n\t\t\treturn 0;\n\t\t}\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_skip_ino = true;\n\t\t}\n#endif\n\t\tiput(inode);\norig_flow:\n#endif\n\t\tif (!rs_skip_ino)\n\t\t\tino = rom_stealth_adjust_inode(buf->sb, ino);\n\t}\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                ),
+                (
                     "linux-4.4..6.12-susfs-filldir64-adjust_inode",
+                    "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tinode = ilookup(buf->sb, ino);\n\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n\tiput(inode);\norig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                    "\t{\n\t\tbool rs_skip_ino = false;\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)\n\t\tinode = ilookup(buf->sb, ino);\n\t\tif (!inode) {\n\t\t\tgoto orig_flow;\n\t\t}\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\tif (susfs_is_inode_sus_path(inode)) {\n\t\t\tiput(inode);\n\t\t\treturn 0;\n\t\t}\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_skip_ino = true;\n\t\t}\n#endif\n\t\tiput(inode);\norig_flow:\n#endif\n\t\tif (!rs_skip_ino)\n\t\t\tino = rom_stealth_adjust_inode(buf->sb, ino);\n\t}\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                ),
+                (
+                    "linux-4.4..6.12-susfs-filldir64-origflow-fallback",
                     "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
-                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tino = rom_stealth_adjust_inode(buf->sb, ino);\n#endif\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
+                    "orig_flow:\n#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tino = rom_stealth_adjust_inode(buf->sb, ino);\n\tdirent = buf->current_dir;\n\tif (__put_user(ino, &dirent->d_ino))",
                 ),
             ],
             dry_run=dry_run,
@@ -1287,21 +1390,41 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
 
     if tmmu_c.is_file():
         tmmu_txt = tmmu_c.read_text(encoding="utf-8", errors="ignore")
+        if "susfs_sus_kstat_spoof_show_map_vma" in tmmu_txt:
+            res.append(apply_anchor_variants(
+                tmmu_c,
+                "kernel.proc_maps.sus_kstat_extern",
+                "extern bool susfs_is_inode_sus_kstat",
+                [
+                    (
+                        "linux-4.4..6.12-task_mmu-sus_kstat-extern",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nextern void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode, dev_t *out_dev, unsigned long *out_ino);",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\nextern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);\nextern void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode, dev_t *out_dev, unsigned long *out_ino);",
+                    ),
+                ],
+                dry_run=dry_run,
+                reference_patch=f"{REF_DIR}/fs_proc_task_mmu.c.patch",
+            ))
         if "susfs_sus_kstat_spoof_show_map_vma" in tmmu_txt or "ino = inode->i_ino;" in tmmu_txt or "rom_stealth_adjust_inode" in tmmu_txt:
             res.append(apply_anchor_variants(
                 tmmu_c,
                 "kernel.proc_maps.adjust_inode",
-                "rom_stealth_adjust_inode",
+                "rs_kstat_spoofed",
                 [
+                    (
+                        "linux-4.4..6.12-show_map_vma-susfs-upgrade-v40",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif\n\t\tif (!is_rs_prop)\n\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool rs_kstat_spoofed = false;\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_kstat_spoofed = true;\n\t\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n\t\t\tif (!is_rs_prop && !rs_kstat_spoofed)\n\t\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);\n\t\t}\n#else\n\t\tif (!is_rs_prop)\n\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);\n#endif",
+                    ),
                     (
                         "linux-4.4..6.12-show_map_vma-susfs-adjust_inode",
                         "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif",
-                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n#endif\n\t\tif (!is_rs_prop)\n\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);",
+                        "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n\t\t{\n\t\t\tbool rs_kstat_spoofed = false;\n\t\t\tbool is_fuse = false;\n\t\t\tif (susfs_is_current_app_uid() && susfs_is_inode_sus_kstat(inode, &is_fuse))\n\t\t\t\trs_kstat_spoofed = true;\n\t\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n\t\t\tif (!is_rs_prop && !rs_kstat_spoofed)\n\t\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);\n\t\t}\n#else\n\t\tif (!is_rs_prop)\n\t\t\tino = rom_stealth_adjust_inode(inode->i_sb, ino);\n#endif",
                     ),
                     (
                         "linux-4.4..6.12-show_map_vma-adjust_inode",
                         "\t\tdev = inode->i_sb->s_dev;\n\t\tino = inode->i_ino;",
-                        "\t\tdev = inode->i_sb->s_dev;\n\t\tino = rom_stealth_adjust_inode(inode->i_sb, inode->i_ino);",
+                        "\t\tdev = inode->i_sb->s_dev;\n\t\tino = rom_stealth_adjust_inode(inode->i_sb, inode->i_ino); /* rs_kstat_spoofed n/a */",
                     ),
                 ],
                 dry_run=dry_run,
@@ -1539,6 +1662,43 @@ def apply_kernel(env: AospEnvironment, dry_run: bool = False) -> List[PatchResul
             reference_patch=f"{REF_DIR}/finasu_selinux_hide_auto.c.patch",
         ))
 
+    # 39. FinaSU avc_spoof.c deduplication under CONFIG_KSU_SUSFS
+    finasu_avc = None
+    for cand in (
+        kdir / "KernelSU/kernel/feature/avc_spoof.c",
+        kdir / "drivers/kernelsu/feature/avc_spoof.c",
+    ):
+        if cand.is_file():
+            finasu_avc = cand
+            break
+    if finasu_avc is not None:
+        res.append(apply_anchor_variants(
+            finasu_avc,
+            "kernel.finasu.avc_spoof.dedup_set",
+            "delegated to inline SUSFS enable_avc_log_spoofing",
+            [
+                (
+                    "finasu-v2.2.3-avc_spoof-set",
+                    "    if (READ_ONCE(avc_spoof_enabled))\n        return 0;",
+                    '    if (READ_ONCE(avc_spoof_enabled))\n        return 0;\n#ifdef CONFIG_KSU_SUSFS\n    /* SUSFS owns inline SELinux AVC log spoofing without kprobe overhead. */\n    pr_info("avc_spoof: delegated to inline SUSFS enable_avc_log_spoofing\\n");\n    return 0;\n#endif',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+        res.append(apply_anchor_variants(
+            finasu_avc,
+            "kernel.finasu.avc_spoof.dedup_init",
+            "skipped kprobe (owned inline by SUSFS)",
+            [
+                (
+                    "finasu-v2.2.3-avc_spoof-init",
+                    'void __init ksu_avc_spoof_init(void)\n{\n    int ret = register_kprobe(&avc_spoof_probe);\n\n    if (ret) {\n        pr_warn("avc_spoof: probe unavailable: %d\\n", ret);\n        return;\n    }\n    ret = ksu_register_feature_handler(&avc_spoof_handler);\n    if (ret) {\n        unregister_kprobe(&avc_spoof_probe);\n        return;\n    }\n    avc_spoof_registered = true;\n}',
+                    'void __init ksu_avc_spoof_init(void)\n{\n#ifdef CONFIG_KSU_SUSFS\n    int ret = ksu_register_feature_handler(&avc_spoof_handler);\n    if (!ret)\n        avc_spoof_registered = true;\n    pr_info("avc_spoof: skipped kprobe (owned inline by SUSFS)\\n");\n    return;\n#else\n    int ret = register_kprobe(&avc_spoof_probe);\n\n    if (ret) {\n        pr_warn("avc_spoof: probe unavailable: %d\\n", ret);\n        return;\n    }\n    ret = ksu_register_feature_handler(&avc_spoof_handler);\n    if (ret) {\n        unregister_kprobe(&avc_spoof_probe);\n        return;\n    }\n    avc_spoof_registered = true;\n#endif\n}',
+                ),
+            ],
+            dry_run=dry_run,
+        ))
+
     return res
 
 
@@ -1634,5 +1794,23 @@ def audit_kernel(env: AospEnvironment) -> List[PatchResult]:
         if finasu_cand.is_file():
             res.append(audit_marker(finasu_cand, "kernel.finasu.selinux_hide", "ksu_find_perm_bit"))
             break
+    for avc_cand in (
+        kdir / "KernelSU/kernel/feature/avc_spoof.c",
+        kdir / "drivers/kernelsu/feature/avc_spoof.c",
+    ):
+        if avc_cand.is_file():
+            res.append(audit_marker(avc_cand, "kernel.finasu.avc_spoof.dedup", "skipped kprobe (owned inline by SUSFS)"))
+            break
+    if (kdir / "kernel/sys.c").is_file():
+        sys_txt = (kdir / "kernel/sys.c").read_text(encoding="utf-8", errors="ignore")
+        if "SYSCALL_DEFINE3(setpriority" in sys_txt:
+            has_sp = ("rom_stealth_setpriority_uid" in sys_txt) or (sys_txt.count("rom_stealth_is_strict_applist_current()") >= 2)
+            res.append(PatchResult("kernel.setpriority_uid", str(kdir / "kernel/sys.c"), "OK" if has_sp else "FAIL", "setpriority/getpriority PRIO_USER symmetry" if has_sp else "Missing setpriority mirror"))
+    if (kdir / "fs/proc/version.c").is_file() and "susfs_spoof_uname" in (kdir / "fs/proc/version.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/proc/version.c", "kernel.proc_version.susfs_uname", "susfs_spoof_uname"))
+    if (kdir / "fs/readdir.c").is_file() and "rs_skip_ino" in (kdir / "fs/readdir.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/readdir.c", "kernel.fs_readdir.sus_kstat_guard", "susfs_is_inode_sus_kstat"))
+    if (kdir / "fs/proc/task_mmu.c").is_file() and "rs_kstat_spoofed" in (kdir / "fs/proc/task_mmu.c").read_text(encoding="utf-8", errors="ignore"):
+        res.append(audit_marker(kdir / "fs/proc/task_mmu.c", "kernel.proc_maps.sus_kstat_guard", "rs_kstat_spoofed"))
 
     return res

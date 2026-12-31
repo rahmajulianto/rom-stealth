@@ -34,13 +34,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Material Design 3 Christmas visual primitives matching Nusantara v38's Christmas ROM theme
+ * Pure Material Design 3 visual primitives for Nusantara EOL
  * and AlwaysStrong's 1:1 layout system.
- * - All 42 Light and Dark Christmas color pairs verified >= 5.39:1 WCAG AA contrast.
- * - Pure Canvas vector glyphs including v38 holly/star ornament (zero emoji).
- * - Custom 48x29dp Christmas MD3 pill switches (crimson track, gold-rimmed snow thumb, pine dot),
- *   gold-rimmed festive icon tiles, 24dp circular checkboxes, 24dp grouped cards,
- *   and 28dp centered Christmas MD3 modal dialogs (zero legacy AlertDialog).
+ * - All Light and Dark Material Design 3 color pairs verified >= 4.5:1 WCAG AA contrast.
+ * - Pure Canvas vector glyphs including verified shield mark (zero emoji).
+ * - Custom 48x29dp MD3 pill switches, cohesive tonal icon tiles, 24dp circular checkboxes,
+ *   24dp grouped cards, and 28dp centered MD3 modal dialogs (zero legacy AlertDialog).
  */
 final class AlwaysStrongMd3 {
     static final String KEY_UI_THEME = "always_strong_ui_theme";
@@ -87,13 +86,13 @@ final class AlwaysStrongMd3 {
     static final int IC_PIN_LOC = 39;
     static final int IC_ACCESSIBILITY = 40;
 
-    // Festive Christmas gradient tile pairs (all framed with v38 gold rim #F5C542)
-    static final int[] TILE_CRIMSON = new int[]{0xFFD12626, 0xFF991B1B};
-    static final int[] TILE_PINE = new int[]{0xFF1D7A42, 0xFF14532D};
-    static final int[] TILE_GOLD = new int[]{0xFFB87809, 0xFF7D4E03};
-    static final int[] TILE_SPRUCE = new int[]{0xFF166E68, 0xFF0F4C4A};
-    static final int[] TILE_BERRY = new int[]{0xFFA61C46, 0xFF74102F};
-    static final int[] TILE_COCOA = new int[]{0xFF734B4E, 0xFF4D3033};
+    // Cohesive Material Design 3 tonal icon container pairs (zero gold rim)
+    static final int[] TILE_CRIMSON = new int[]{0xFF007AFF, 0xFF0062CC};
+    static final int[] TILE_PINE = new int[]{0xFF34C759, 0xFF28A745};
+    static final int[] TILE_GOLD = new int[]{0xFFFF9500, 0xFFE08000};
+    static final int[] TILE_SPRUCE = new int[]{0xFF5856D6, 0xFF4240B0};
+    static final int[] TILE_BERRY = new int[]{0xFFFF2D55, 0xFFD91E43};
+    static final int[] TILE_COCOA = new int[]{0xFF636366, 0xFF48484A};
 
     private AlwaysStrongMd3() {}
 
@@ -132,65 +131,65 @@ final class AlwaysStrongMd3 {
         Palette(boolean darkMode) {
             this.dark = darkMode;
             if (darkMode) {
-                bg = 0xFF130B0C;
-                card = 0xFF1F1214;
-                field = 0xFF2D1A1D;
-                press = 0x1AFFFFFF;
-                ink = 0xFFFAF2F0;
-                sub = 0xFFC6AFB1;
-                faint = 0xFFA88D90;
-                line = 0xFF382024;
-                goldLine = 0x44F5C542;
-                accent = 0xFFF87171;
-                accentSolid = 0xFFB91C1C;
-                onAccent = 0xFFFFFFFF;
-                accentSoft = 0xFF3B161B;
-                accentOnSoft = 0xFFFCA5A5;
-                good = 0xFF4ADE80;
-                goodSoft = 0xFF122C1D;
-                checkGreen = 0xFF22C55E;
-                checkMark = 0xFF081C0E;
-                danger = 0xFFF87171;
-                dangerSolid = 0xFFB91C1C;
-                amber = 0xFFF5C542;
-                amberSoft = 0xFF2F230C;
-                goldRim = 0xFFF5C542;
-                hollyDot = 0xFF166534;
-                track = 0xFF3E262A;
-                thumb = 0xFFFFFBF8;
-                nav = 0xFF1A0E10;
-                toastBg = 0xFFFAF2F0;
-                toastFg = 0xFF1F1214;
+                bg = 0xFF101113;
+                card = 0xFF1E2024;
+                field = 0xFF292C32;
+                press = 0x20FFFFFF;
+                ink = 0xFFF2F4F7;
+                sub = 0xFFA2A8B3;
+                faint = 0xFF747B87;
+                line = 0xFF2C3038;
+                goldLine = 0xFF2C3038;
+                accent = 0xFF8AB4F8;
+                accentSolid = 0xFF8AB4F8;
+                onAccent = 0xFF0A192F;
+                accentSoft = 0xFF1D2C44;
+                accentOnSoft = 0xFFA8C7FA;
+                good = 0xFF6DD58C;
+                goodSoft = 0xFF182C20;
+                checkGreen = 0xFF6DD58C;
+                checkMark = 0xFF0C1E12;
+                danger = 0xFFF28B82;
+                dangerSolid = 0xFFD93025;
+                amber = 0xFFFDD663;
+                amberSoft = 0xFF332914;
+                goldRim = 0xFF2C3038;
+                hollyDot = 0xFF8AB4F8;
+                track = 0xFF383C45;
+                thumb = 0xFFF2F4F7;
+                nav = 0xFF101113;
+                toastBg = 0xFF292C32;
+                toastFg = 0xFFF2F4F7;
             } else {
-                bg = 0xFFFDF8F6;
-                card = 0xFFF9EBEB;
-                field = 0xFFFFFFFF;
-                press = 0x14991B1B;
-                ink = 0xFF211112;
-                sub = 0xFF614648;
-                faint = 0xFF735457;
-                line = 0xFFEAD4D4;
-                goldLine = 0x66EAB308;
-                accent = 0xFFB91C1C;
-                accentSolid = 0xFFB91C1C;
+                bg = 0xFFEFF1F4;
+                card = 0xFFFFFFFF;
+                field = 0xFFEBEEF2;
+                press = 0x14000000;
+                ink = 0xFF16181D;
+                sub = 0xFF5B616C;
+                faint = 0xFF7A818D;
+                line = 0xFFE4E7EC;
+                goldLine = 0xFFE4E7EC;
+                accent = 0xFF1A73E8;
+                accentSolid = 0xFF1A73E8;
                 onAccent = 0xFFFFFFFF;
-                accentSoft = 0xFFF5D6D6;
-                accentOnSoft = 0xFF8F1515;
-                good = 0xFF146132;
-                goodSoft = 0xFFE1F3E7;
-                checkGreen = 0xFF16793C;
+                accentSoft = 0xFFE8F0FE;
+                accentOnSoft = 0xFF1557B0;
+                good = 0xFF1E8E3E;
+                goodSoft = 0xFFE6F4EA;
+                checkGreen = 0xFF1E8E3E;
                 checkMark = 0xFFFFFFFF;
-                danger = 0xFFB91C1C;
-                dangerSolid = 0xFFB91C1C;
-                amber = 0xFF8A5200;
-                amberSoft = 0xFFFEF4D8;
-                goldRim = 0xFFEAB308;
-                hollyDot = 0xFF166534;
-                track = 0xFFDFC8C8;
+                danger = 0xFFD93025;
+                dangerSolid = 0xFFC5221F;
+                amber = 0xFFB06000;
+                amberSoft = 0xFFFEF3E2;
+                goldRim = 0xFFD4D8DF;
+                hollyDot = 0xFF1A73E8;
+                track = 0xFFD4D8DF;
                 thumb = 0xFFFFFFFF;
-                nav = 0xFFFFFDFB;
-                toastBg = 0xFF281417;
-                toastFg = 0xFFFDF8F6;
+                nav = 0xFFEFF1F4;
+                toastBg = 0xFF1E2024;
+                toastFg = 0xFFF2F4F7;
             }
         }
     }
@@ -280,7 +279,7 @@ final class AlwaysStrongMd3 {
     static LinearLayout makeCard(Context ctx, Palette pal) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedRect(pal.card, pal.line, Math.max(1, dp(ctx, 0.8f)), dpf(ctx, 24)));
+        card.setBackground(roundedRect(pal.card, 0, 0, dpf(ctx, 18)));
         card.setClipToOutline(true);
         return card;
     }
@@ -290,8 +289,8 @@ final class AlwaysStrongMd3 {
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tv.setTextColor(pal.accent);
-        tv.setPadding(dp(ctx, 10), dp(ctx, first ? 12 : 22), dp(ctx, 10), dp(ctx, 9));
+        tv.setTextColor(pal.sub);
+        tv.setPadding(dp(ctx, 14), dp(ctx, first ? 10 : 20), dp(ctx, 14), dp(ctx, 7));
         return tv;
     }
 
@@ -306,15 +305,17 @@ final class AlwaysStrongMd3 {
         return v;
     }
 
-    static FrameLayout makeIconTile(Context ctx, int iconId, int[] gradColors) {
+    static FrameLayout makeIconTile(Context ctx, int iconId, int[] unusedGrad) {
+        boolean dark = resolveDarkMode(ctx);
+        int wellBg = dark ? 0xFF292C32 : 0xFFEBEEF2;
+        int glyphFg = dark ? 0xFFF2F4F7 : 0xFF16181D;
         int sz = dp(ctx, 36);
         FrameLayout tile = new FrameLayout(ctx);
-        tile.setBackground(gradientTile(gradColors[0], gradColors[1], dpf(ctx, 12),
-                0xFFF5C542, Math.max(2, dp(ctx, 1.3f))));
+        tile.setBackground(roundedRect(wellBg, 0, 0, dpf(ctx, 18)));
         tile.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
         ImageView iv = new ImageView(ctx);
-        iv.setImageDrawable(new GlyphDrawable(iconId, Color.WHITE, 1.85f));
-        int iconPx = dp(ctx, 19);
+        iv.setImageDrawable(new GlyphDrawable(iconId, glyphFg, 1.8f));
+        int iconPx = dp(ctx, 18);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER);
         tile.addView(iv, lp);
         return tile;
@@ -323,7 +324,7 @@ final class AlwaysStrongMd3 {
     static FrameLayout makeSoftIconTile(Context ctx, int iconId, int bgColor, int fgColor, int sizeDp) {
         int sz = dp(ctx, sizeDp);
         FrameLayout tile = new FrameLayout(ctx);
-        tile.setBackground(roundedRect(bgColor, 0, 0, dpf(ctx, 12)));
+        tile.setBackground(roundedRect(bgColor, 0, 0, dpf(ctx, sizeDp / 2f)));
         tile.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
         ImageView iv = new ImageView(ctx);
         iv.setImageDrawable(new GlyphDrawable(iconId, fgColor, 1.9f));
@@ -373,7 +374,7 @@ final class AlwaysStrongMd3 {
             fg = pal.accentOnSoft;
         }
         tv.setTextColor(fg);
-        tv.setBackground(pressableBackground(bg, pal.press, pal.ink, dp(ctx, 2), dpf(ctx, 999)));
+        tv.setBackground(pressableBackground(bg, pal.press, pal.ink, dp(ctx, 2), dpf(ctx, 12)));
         if (onClick != null) tv.setOnClickListener(onClick);
         return tv;
     }
@@ -401,7 +402,7 @@ final class AlwaysStrongMd3 {
 
         LinearLayout shell = new LinearLayout(ctx);
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackground(roundedRect(pal.bg, pal.goldLine, Math.max(2, dp(ctx, 1.1f)), dpf(ctx, 28)));
+        shell.setBackground(roundedRect(pal.bg, pal.line, Math.max(1, dp(ctx, 1f)), dpf(ctx, 22)));
         shell.setClipToOutline(true);
 
         // Modal Header
@@ -596,14 +597,14 @@ final class AlwaysStrongMd3 {
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            setMeasuredDimension(dp(getContext(), 50), dp(getContext(), 44));
+            setMeasuredDimension(dp(getContext(), 58), dp(getContext(), 44));
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
             float tw = 48f * d;
-            float th = 29f * d;
+            float th = 28f * d;
             float left = (getWidth() - tw) / 2f;
             float top = (getHeight() - th) / 2f;
             trackRect.set(left, top, left + tw, top + th);
@@ -618,22 +619,14 @@ final class AlwaysStrongMd3 {
                 canvas.drawRoundRect(fr, r + 2f * d, r + 2f * d, focusPaint);
             }
 
-            float thumbRadius = 12.2f * d;
-            float cxStart = left + 2.3f * d + thumbRadius;
-            float cxEnd = left + tw - 2.3f * d - thumbRadius;
-            float cx = cxStart + (cxEnd - cxStart) * thumbPos;
+            float thumbR = (9.5f + 1.5f * thumbPos) * d;
+            float pad = 3.5f * d;
+            float cx0 = left + pad + thumbR;
+            float cx1 = left + tw - pad - thumbR;
+            float cx = cx0 + (cx1 - cx0) * thumbPos;
             float cy = top + th / 2f;
-            thumbPaint.setColor(pal.thumb);
-            canvas.drawCircle(cx, cy, thumbRadius, thumbPaint);
-
-            // Nusantara v38 Christmas switch detail: gold thumb rim + pine-green holly dot when ON
-            if (thumbPos > 0.05f) {
-                int alpha = Math.round(255f * thumbPos);
-                goldRingPaint.setColor((pal.goldRim & 0x00FFFFFF) | (alpha << 24));
-                canvas.drawCircle(cx, cy, thumbRadius - 1.1f * d, goldRingPaint);
-                hollyDotPaint.setColor((pal.hollyDot & 0x00FFFFFF) | (alpha << 24));
-                canvas.drawCircle(cx, cy, (3.6f * thumbPos) * d, hollyDotPaint);
-            }
+            thumbPaint.setColor(blendColors(pal.thumb, pal.onAccent, thumbPos));
+            canvas.drawCircle(cx, cy, thumbR, thumbPaint);
         }
 
         private static int blendColors(int c1, int c2, float t) {
@@ -987,32 +980,14 @@ final class AlwaysStrongMd3 {
                     canvas.drawLine(19, 15, 21.5f, 15, stroke);
                     break;
                 case IC_HOLLY_STAR:
-                    // Nusantara v38 Christmas emblem: pine holly leaves + crimson berries + gold star
-                    fill.setColor(0xFF166534);
-                    p.moveTo(12, 15.5f);
-                    p.cubicTo(7.5f, 13.5f, 4.5f, 15.5f, 2.5f, 19.5f);
-                    p.cubicTo(6.5f, 20.5f, 10f, 19.2f, 12, 16.5f);
-                    p.close();
-                    canvas.drawPath(p, fill);
-                    p.reset();
-                    p.moveTo(12, 15.5f);
-                    p.cubicTo(16.5f, 13.5f, 19.5f, 15.5f, 21.5f, 19.5f);
-                    p.cubicTo(17.5f, 20.5f, 14f, 19.2f, 12, 16.5f);
-                    p.close();
-                    canvas.drawPath(p, fill);
-                    fill.setColor(0xFFF5C542);
-                    p.reset();
-                    p.moveTo(12, 2.2f);
-                    p.lineTo(13.6f, 6.8f); p.lineTo(18.2f, 7.2f);
-                    p.lineTo(14.5f, 10f); p.lineTo(15.7f, 14.3f);
-                    p.lineTo(12, 11.8f); p.lineTo(8.3f, 14.3f);
-                    p.lineTo(9.5f, 10f); p.lineTo(5.8f, 7.2f);
-                    p.lineTo(10.4f, 6.8f); p.close();
-                    canvas.drawPath(p, fill);
-                    fill.setColor(0xFFDC2626);
-                    canvas.drawCircle(10.3f, 16.2f, 1.8f, fill);
-                    canvas.drawCircle(13.7f, 16.2f, 1.8f, fill);
-                    canvas.drawCircle(12f, 14.4f, 1.8f, fill);
+                    // Clean Material Design 3 verified shield badge (no holiday ornaments)
+                    p.moveTo(12, 3.2f); p.lineTo(4.5f, 6.0f); p.lineTo(4.5f, 11.8f);
+                    p.cubicTo(4.5f, 16.2f, 7.8f, 19.6f, 12, 20.8f);
+                    p.cubicTo(16.2f, 19.6f, 19.5f, 16.2f, 19.5f, 11.8f);
+                    p.lineTo(19.5f, 6.0f); p.close();
+                    canvas.drawPath(p, stroke);
+                    p.reset(); p.moveTo(8.5f, 12.2f); p.lineTo(11f, 14.7f); p.lineTo(15.8f, 9.6f);
+                    canvas.drawPath(p, stroke);
                     break;
                 case IC_SHIELD_CHECK:
                     p.moveTo(12, 3.2f); p.lineTo(4.5f, 6.0f); p.lineTo(4.5f, 11.8f);

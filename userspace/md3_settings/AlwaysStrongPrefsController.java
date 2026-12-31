@@ -216,13 +216,6 @@ public final class AlwaysStrongPrefsController {
         stickyTitle.setTextColor(pal.ink);
         stickyTitleRow.addView(stickyTitle);
 
-        ImageView stickyHolly = new ImageView(ctx);
-        stickyHolly.setImageDrawable(new AlwaysStrongMd3.GlyphDrawable(
-                AlwaysStrongMd3.IC_HOLLY_STAR, pal.goldRim, 1.5f));
-        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
-                AlwaysStrongMd3.dp(ctx, 18), AlwaysStrongMd3.dp(ctx, 18));
-        shLp.leftMargin = AlwaysStrongMd3.dp(ctx, 6);
-        stickyTitleRow.addView(stickyHolly, shLp);
 
         topBar.addView(stickyTitleRow, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -267,7 +260,7 @@ public final class AlwaysStrongPrefsController {
         scrollContent.setPadding(AlwaysStrongMd3.dp(ctx, 16), AlwaysStrongMd3.dp(ctx, 2),
                 AlwaysStrongMd3.dp(ctx, 16), AlwaysStrongMd3.dp(ctx, 28));
 
-        // Hero Title ("AlwaysStrong" 29sp bold + Nusantara v38 holly emblem + live subtitle)
+        // Hero Title ("AlwaysStrong" 29sp bold + verified shield mark + live subtitle)
         LinearLayout hero = new LinearLayout(ctx);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setPadding(AlwaysStrongMd3.dp(ctx, 8), AlwaysStrongMd3.dp(ctx, 4),
@@ -285,13 +278,7 @@ public final class AlwaysStrongPrefsController {
         heroTitle.setTextColor(pal.ink);
         heroTitleRow.addView(heroTitle);
 
-        ImageView heroHolly = new ImageView(ctx);
-        heroHolly.setImageDrawable(new AlwaysStrongMd3.GlyphDrawable(
-                AlwaysStrongMd3.IC_HOLLY_STAR, pal.goldRim, 1.5f));
-        LinearLayout.LayoutParams hhLp = new LinearLayout.LayoutParams(
-                AlwaysStrongMd3.dp(ctx, 24), AlwaysStrongMd3.dp(ctx, 24));
-        hhLp.leftMargin = AlwaysStrongMd3.dp(ctx, 8);
-        heroTitleRow.addView(heroHolly, hhLp);
+
         hero.addView(heroTitleRow);
 
         final TextView heroSub = new TextView(ctx);
@@ -518,7 +505,7 @@ public final class AlwaysStrongPrefsController {
         pgConfig.addView(setCard);
 
         TextView footNote = new TextView(ctx);
-        footNote.setText("AlwaysStrong Native · Nusantara Christmas Edition");
+        footNote.setText("AlwaysStrong Native · Nusantara EOL");
         footNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footNote.setTextColor(pal.sub);
         footNote.setGravity(Gravity.CENTER);
@@ -836,7 +823,7 @@ public final class AlwaysStrongPrefsController {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 3. Bottom Navigation Bar (Configuration | Advanced, Christmas MD3 pill indicator)
+        // 3. Bottom Navigation Bar (Configuration | Advanced, Material Design 3 pill indicator)
         View navBorder = new View(ctx);
         navBorder.setBackgroundColor(pal.goldLine);
         root.addView(navBorder, new LinearLayout.LayoutParams(

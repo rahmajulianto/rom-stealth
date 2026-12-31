@@ -106,3 +106,12 @@ Verified live on Redmi Note 7 (`lavender`, Android 10 API 29, Linux `4.4.302-per
 - **SELinux (Netlink socket context oracle, `app_zygote attr/current`, `ksu_types` A/B timing, and 45-query DirtySepolicy 2.2):** `CLEAR` (constant-time post-lookup `adbroot` rejection + dynamic `policydb` perm bit masking on `< 4.17`).
 - **Bootloader / Widevine DRM:** `CLEAR` (Java `MediaDrm` & NDK `AMediaDrm` `securityLevel` parity restored).
 - **LSPosed / Native Root / System Properties / Memory / Zygisk / Sui:** `0 Danger`, `0 Warning` (`Shell tmp inode=24/100`, `persist.sys.usb.config=mtp` across Reflection/getprop/libc, PID 1 `zygisk*` `TracerPid` masked, WebView 159 16KB-ELF alignment tail handled cleanly).
+
+
+## v40.0 Live Verification (FinaSU v2.2.3 + SUSFS v2.4.0 Deduplication & RFC 5280 Hardening)
+
+Verified live on Redmi Note 7 (`lavender`, Android 10 API 29, Linux `4.4.302-perf #28`, `Enforcing`, FinaSU `v2.2.3-a10`, SUSFS `v2.4.0`, BRENE):
+
+- **Duck Detector `2026.12.30-2c38fc8b342b (1310)`:** **`0 Danger`, `0 Warning`, `22 Ready`, `0 Pending`** (`Overview: Clear`, scanned `2026-12-31 12:50:27`, total time `24s`).
+- **Kernel Deduplication Verified:** Single-owner inline SUSFS AVC log spoofing (FinaSU `slow_avc_audit` kprobe skipped), `sus_kstat` precedence across `fs/stat.c` + `fs/readdir.c` + `fs/proc/task_mmu.c`, symmetric `getpriority`/`setpriority` PRIO_USER filtering, and synchronized `uname(2)` / `/proc/version`.
+- **AlwaysStrong RFC 5280 Hardening:** Enforced leaf `notBefore`/`notAfter` validity window clamping against issuer CA and added `AuthorityKeyIdentifier` (`OID 2.5.29.35`) derived from issuer `SubjectKeyIdentifier` (`OID 2.5.29.14`).

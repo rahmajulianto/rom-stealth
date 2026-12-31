@@ -1,22 +1,45 @@
 diff --git a/fs/proc/version.c b/fs/proc/version.c
-index d2154eb6..4b3c6482 100644
+index befd3f0a..4f3644c7 100644
 --- a/fs/proc/version.c
 +++ b/fs/proc/version.c
-@@ -4,9 +4,17 @@
- #include <linux/proc_fs.h>
- #include <linux/seq_file.h>
- #include <linux/utsname.h>
-+#include <linux/cred.h>
-+#include <linux/uidgid.h>
+@@ -7,20 +7,35 @@
+ #include <linux/cred.h>
+ #include <linux/uidgid.h>
+ #include <linux/rom_stealth.h>
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++#include <linux/jump_label.h>
++extern struct static_key_false susfs_is_uname_spoof_buffer_set;
++extern void susfs_spoof_uname(struct new_utsname *tmp);
++#endif
  
  static int version_proc_show(struct seq_file *m, void *v)
  {
-+	if (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */
-+		seq_puts(m, "Linux version 4.4.192-perf-g8a1b2c3 (builder@mi-server) "
-+			"(gcc version 4.9.x 20150123 (prerelease) (GCC) ) "
-+			"#1 SMP PREEMPT Thu Jan 14 14:22:18 CST 2021\n");
-+		return 0;
-+	}
++	struct new_utsname tmp;
++
++	down_read(&uts_sem);
++	memcpy(&tmp, utsname(), sizeof(tmp));
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++	if (static_branch_likely(&susfs_is_uname_spoof_buffer_set))
++		susfs_spoof_uname(&tmp);
++#endif
++	up_read(&uts_sem);
++
+ 	if (from_kuid(&init_user_ns, current_uid()) >= 10000U) { /* rom_stealth_clean_version */
+ 		char _vbuf[256];
+-		rom_stealth_format_proc_version(utsname()->sysname, utsname()->release,
+-						utsname()->version, _vbuf, sizeof(_vbuf));
++		rom_stealth_format_proc_version(tmp.sysname, tmp.release,
++						tmp.version, _vbuf, sizeof(_vbuf));
+ 		seq_puts(m, _vbuf);
+ 		return 0;
+ 	}
  	seq_printf(m, linux_proc_banner,
- 		utsname()->sysname,
- 		utsname()->release,
+-		utsname()->sysname,
+-		utsname()->release,
+-		utsname()->version);
++		tmp.sysname,
++		tmp.release,
++		tmp.version);
+ 	return 0;
+ }
+ 

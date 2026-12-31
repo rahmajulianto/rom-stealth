@@ -1,7 +1,7 @@
 <div align="center">
 
 
-> **Latest Release — v39.9 (2026-12-31):** Full **FinaSU v2.2.3 + Built-in FolkZygisk + Built-in Sui + SUSFS v2.4.0** hardening verified live on `lavender` (Android 10, Linux `4.4.302-perf #27`) with **Duck Detector `2026.12.30 (Build 1310)` -> `0 Danger, 0 Warning, 22 Ready (Overview: Clear)`**, plus **Global & Per-App Uptime Change** (Kernel, CLI, Settings MD3 UI, and StealthProfiles UI).
+> **Latest Release (v40.0, 2026-12-31):** Complete **FinaSU v2.2.3 + SUSFS v2.4.0 + ROM Stealth Deduplication** (`avc_spoof` kprobe delegation, `sus_kstat` inode precedence across `stat`/`readdir`/`maps`, `setpriority`/`getpriority` symmetry, `/proc/version` SUSFS uname alignment), **AlwaysStrong RFC 5280 Hardening**, and **ArrowOS-HK UI Redesign**, verified live on `lavender` (Android 10, Linux `4.4.302-perf #28`) with **Duck Detector `2026.12.30 (Build 1310)` -> `0 Danger, 0 Warning, 22 Ready (Overview: Clear)`**.
 <img src="assets/banner.jpg" alt="ROM Stealth" width="100%" />
 
 # ROM Stealth
@@ -155,3 +155,20 @@ Supported OEM keys (`config/oem_signers.json`): `xiaomi`, `samsung`, `oppo`, `re
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+
+## FinaSU v2.2.3 vs SUSFS v2.4.0 vs ROM Stealth Feature Ownership (v40.0)
+
+To eliminate double-hooking, kprobe overhead, and stat/readdir/maps drift when running FinaSU v2.2.3 alongside SUSFS v2.4.0 and ROM Stealth, each overlapping domain has a single verified owner:
+
+| Domain | Active Owner | Recommended Toggle / Behavior |
+| --- | --- | --- |
+| SELinux AVC Log Spoofing | **SUSFS inline** (`enable_avc_log_spoofing=1` in `security/selinux/avc.c`) | FinaSU `avc_spoof.c` automatically skips registering the duplicate `slow_avc_audit` kprobe when `CONFIG_KSU_SUSFS` is enabled, keeping `KSU_FEATURE_AVC_SPOOF` registered for FinaSU Manager compatibility. |
+| Path Hiding | **SUSFS** (global root/recovery/adb/sepolicy paths) + **ROM Stealth** (per-UID app isolation, `mknodat`/`unlinkat` oracle, `/proc/gpuinfo`) | FinaSU `path_hide.c` auto-compiles out under `CONFIG_KSU_SUSFS_SUS_PATH`; zero overlap. |
+| Mount Hiding | **SUSFS** (`hide_sus_mnts_for_non_su_procs=1`) + **ROM Stealth** (`fs/proc_namespace.c`) | Keep FinaSU `mount_view_filter` OFF by default to avoid double mount filtering. |
+| Inode & Stat Consistency | **SUSFS `sus_kstat`** takes precedence over **ROM Stealth `rom_stealth_adjust_inode()`** | Enforced consistently across `fs/stat.c`, `fs/readdir.c` (`filldir`/`filldir64`), and `fs/proc/task_mmu.c` (`show_map_vma`). |
+| Priority UID Filtering | **SUSFS `priority_uid_filter`** (root/stealth managers) + **ROM Stealth** (`strict_applist`/`hide_applist`) | Enforced symmetrically in both `getpriority(PRIO_USER)` and `setpriority(PRIO_USER)` (`kernel/sys.c`). |
+| Uname & `/proc/version` | **SUSFS `susfs_spoof_uname`** + **ROM Stealth dirty-token sanitizer** | Both `newuname()` and `/proc/version` (`fs/proc/version.c`) read the same SUSFS-adjusted UTS buffer before sanitizing build tokens. Keep FinaSU `uts_view` OFF by default. |
+| SELinux Policy Hiding | **Complementary: FinaSU `selinux_hide` + ROM Stealth** | Keep both ON: FinaSU hides live KSU types via `backup_policydb` (`execmem`/`execmod` mask + constant-time `adbroot` rejection), while ROM Stealth sanitizes custom-ROM types (`services.c`) and `/proc/<pid>/attr/*`. |
+| ADB & Developer Options | **ROM Stealth** (`Auto ADB & Auto-Approve`, `Hide Developer Options & ADB`) | Keep FinaSU `adb_root=0` (OFF) so `ro.adb.secure=1` and stock ADB posture remain intact. |
+| Zygisk / Sui / Umount / NetIsolate | **FinaSU v2.2.3** (`Built-in FolkZygisk`, `Built-in Sui`, `kernel_umount`, `netisolate`) | Zero overlap with ROM Stealth; PID 1 `zygisk*` `TracerPid` masked selectively in `fs/proc/array.c`. |

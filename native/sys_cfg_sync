@@ -123,6 +123,12 @@ apply_brene_susfs() {
         echo "variant=$("$SUSFS" show variant 2>&1)"
         echo "features=$("$SUSFS" show enabled_features 2>&1 | wc -l)"
         echo "allow_pkgs=$ALLOW_PKGS"
+        echo "owner_avc=susfs_inline"
+        echo "owner_mount=susfs_v240+rom_stealth"
+        echo "owner_path=susfs_global+rom_stealth_per_uid"
+        echo "owner_selinux_hide=finasu+rom_stealth"
+        echo "owner_adb=rom_stealth_auto_adb"
+        echo "owner_zygisk=finasu_folkzygisk"
     } > /data/misc/stealth_profiles/.tmp/fs_guard.status 2>/dev/null
 }
 

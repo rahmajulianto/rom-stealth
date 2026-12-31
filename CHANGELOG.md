@@ -1,3 +1,18 @@
+## v40.0 (2026-12-31) - FinaSU v2.2.3 + SUSFS v2.4.0 + ROM Stealth Deduplication, AlwaysStrong RFC 5280 & ArrowOS-HK UI
+- **FinaSU v2.2.3 vs SUSFS v2.4.0 vs ROM Stealth Deduplication (Kernel + Daemon + Universal Auto-Patcher)**:
+  - **Single-Owner AVC Log Spoofing (`drivers/kernelsu/feature/avc_spoof.c`)**: Skipped duplicate `slow_avc_audit` kprobe registration when `CONFIG_KSU_SUSFS` inline AVC spoofing is compiled in, while retaining `KSU_FEATURE_AVC_SPOOF` feature registration for FinaSU Manager compatibility.
+  - **Inode & Stat Precedence (`fs/readdir.c`, `fs/proc/task_mmu.c`, `fs/stat.c`)**: Ungated `rom_stealth_adjust_inode()` outside `CONFIG_KSU_SUSFS_SUS_PATH` and added `susfs_is_inode_sus_kstat()` guards across `filldir`, `filldir64`, and `show_map_vma` so SUSFS `sus_kstat` consistently takes precedence over per-UID inode isolation.
+  - **Priority Syscall Symmetry (`kernel/sys.c`)**: Mirrored `rom_stealth_is_strict_applist_current()` / `rom_stealth_is_hide_applist_current()` filtering symmetrically into `setpriority(PRIO_USER)` alongside `getpriority(PRIO_USER)` to prevent bidirectional `B6` mismatches.
+  - **Uname & `/proc/version` Alignment (`fs/proc/version.c`)**: Synchronized `version_proc_show()` with `susfs_spoof_uname()` (`susfs_is_uname_spoof_buffer_set`) so `uname(2)` and `/proc/version` always agree.
+  - **Ownership Telemetry (`native/sys_cfg_sync`)**: Added explicit owner reporting (`owner_avc`, `owner_mount`, `owner_path`, `owner_selinux_hide`, `owner_adb`, `owner_zygisk`) in `/data/misc/stealth_profiles/.tmp/fs_guard.status`.
+- **AlwaysStrong Key Attestation RFC 5280 Hardening (`userspace/framework/AlwaysStrongEngine.java`)**:
+  - Clamped Keymaster 4.0 epoch `notBefore` (`1970-01-01`) to issuer CA `notBefore` and guarded `notAfter` validity window on forged leaf certificates.
+  - Added RFC 5280 `AuthorityKeyIdentifier` (`OID 2.5.29.35`) derived from issuer `SubjectKeyIdentifier` (`OID 2.5.29.14`).
+- **ArrowOS-HK UI Redesign (`userspace/md3_settings/`, `userspace/settings_ui/`, `app/StealthProfiles/`)**:
+  - Rebuilt Settings, About Phone, ROM Stealth, AlwaysStrong, and StealthProfiles around ArrowOS-HK tonal slate surfaces (`#101113`/`#1E2024` dark, `#EFF1F4`/`#FFFFFF` light), `18dp` flat grouped cards, `36dp` soft neutral circular monochrome icon wells, and a single calm accent (`#1A73E8`/`#8AB4F8`).
+  - Removed rainbow gradient icon tiles, decorative header shields, decorative checkmarks, and stray pill badges; replaced with live 2x2 SELinux/daemon/kernel/protection telemetry and live About Phone RAM/storage hardware cards while preserving Nusantara Project EOL identity.
+- **Verification**: All `23/23` unit tests pass (`test_v40_finasu_dedup_and_consistency_hooks` added), live kernel audit clean on `lavender` (`4.4.302-perf #28`), and Duck Detector `2026.12.30-2c38fc8b342b (1310)` verified live at `0 Danger, 0 Warning, 22 Ready, 0 Pending (Overview: Clear)`.
+
 ## v39.9 (2026-12-31) - FinaSU v2.2.3 + Built-in FolkZygisk/Sui Duck 0/0 Hardening & Global/Per-App Uptime Change
 - **Duck Detector `2026.12.30 (Build 1310)` `0 Danger, 0 Warning, 22 Ready (Overview: Clear)` with FinaSU v2.2.3 + Built-in FolkZygisk (`Injected`) + Built-in Sui + SUSFS v2.4.0**:
   - **FinaSU `selinux_hide_auto.c` Constant-Time & Dynamic `policydb` Hardening (`kernel_patcher.py` #38 + `finasu_selinux_hide_auto.c.patch`)**:
