@@ -43,6 +43,15 @@ Most privacy patches break on every ROM port because they hardcode device names,
 
 ---
 
+
+## Stack Compatibility Matrix (FinaSU, BRENE, Treat-Wheel-Zygisk)
+
+| Stack / Module | Status with `rom-stealth` | Technical Reason |
+| --- | --- | --- |
+| **`LyraVoid/FinaSU` (kernel + Built-in FolkZygisk + Built-in Sui)** | **COMPATIBLE (Recommended)** | Deduplicated in v40.0+: `rom-stealth` handles VFS/SUSFS/props/uptime/hide-applist while FinaSU provides kernel SU + FolkZygisk. Keep FinaSU `mount_view_filter`, `uts_view`, and `adb_root` disabled; `avc_spoof` kprobe auto-skips under `CONFIG_KSU_SUSFS`. |
+| **`rrr333nnn333/BRENE` (standalone KSU module zip)** | **REDUNDANT / DO NOT STACK** | `rom-stealth` already bundles BRENE's `susfs` binary (`/system/bin/sys_fs_ctl`) and native rules inside `sys_cfg_sync`. Installing standalone BRENE overwrites `set_priority_uid_filter`, double-spoofs props/uname, and duplicates `sus_path` loops. |
+| **`PerformanC/Treat-Wheel-Zygisk`** | **HARD CONFLICT with FinaSU** | Designed specifically for ReZygisk (`PerformanC` stack). Stacking it on top of FinaSU's Built-in FolkZygisk causes double Zygote ptrace/specialization and mount-unmount races (random app crashes and broken split-APK mounts). Use ONLY one Zygisk implementation. |
+
 ## Live Proof
 
 Measured live on Redmi Note 7 (`lavender`, Linux `4.4.247-perf`, Android 10 `v31`) comparing host `adb shell` against an enrolled `untrusted_app` (`UID=10117`) in both **Stock Isolated** and **Spoofed (8 GB)** modes:

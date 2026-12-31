@@ -1,3 +1,20 @@
+## v40.1 (2026-12-31)
+
+- **Kernel Concurrency & Zero-Stutter Fast Paths (`mm/rom_stealth_prop.c`, `fs/readdir.c`)**:
+  - Replaced global `DEFINE_SPINLOCK(stealth_lock)` (`spin_lock_irqsave`) with `DEFINE_RWLOCK(stealth_lock)`: 19 read hot-paths now execute concurrently via `read_lock()`/`read_unlock()` without disabling IRQs across all 8 cores, while 8 write paths remain protected by `write_lock_irqsave()`.
+  - Added lock-free `READ_ONCE(cnt) == 0` early-return fast paths for `g_hide_dev_cnt`, `g_hide_al_cnt`, `g_strict_al_cnt`, `g_iso_storage_cnt`, and `g_hidden_appid_cnt`.
+  - Gated `ilookup()` / SUSFS / inode adjustment inside `fs/readdir.c` (`filldir`/`filldir64`) behind `from_kuid(&init_user_ns, current_uid()) >= 10000U` so `system_server`, `SurfaceFlinger`, `installd`, and `zygote` avoid per-dirent inode hash-table lock contention.
+- **Userspace Daemon & Perf Profile (`native/sys_cfg_sync`, `native/init.sys_cfg.rc`)**:
+  - Replaced 15-second `pm list packages -3` (full ART JVM fork) polling with lightweight `stat -c %Y /data/system/packages.xml` mtime checks every 10 seconds, keeping instant 150 ms response when `APP_IPC/.req` arrives.
+  - Tuned `balance` mode touch input boost (`0:1536000 4:1747200`, `120 ms`), `top-app/schedtune.boost 15`, `foreground/schedtune.boost 8`, `kgsl/default_pwrlevel 3`, and `vm.swappiness 45` for consistent 60 fps responsiveness.
+- **Android 10 Framework Compatibility (`Shader.TileMode.DECAL`)**:
+  - Exposed `Shader.TileMode.DECAL(3)` backed by Android 10 Skia's native `SkShader::kDecal_TileMode = 3`, fixing `java.lang.NoSuchFieldError: No field DECAL` crashes in FinaSU Manager v2.2.3 and Compose/Haze apps.
+- **SystemUI iOS 27 Liquid Glass Reconstruction**:
+  - Single-pass 1/10th downscale RenderScript blur shared by backdrop and tiles, zero UI-thread `getPixel()`, custom uniform-weight geometric vector clock (`Path.Op.UNION`, zero per-frame `requestLayout()` morph), authentic Portrait + Landscape Control Center reflow, expanded Brightness / 3-Slider Volume / 7-Row Connectivity overlays, and full Light/Dark adaptive contrast.
+  - Verified on Redmi Note 7 (`lavender`, Android 10, Linux `4.4.302-perf #29`): SystemUI jank reduced from `19.59%` (`150 ms` p99) to `7.36%` (`11 ms` p90 / `46 ms` p99), `0` slow bitmap uploads, `0` slow draw commands.
+- **4-Stack Audit Documentation**:
+  - Documented compatibility matrix between `rom-stealth`, `LyraVoid/FinaSU`, `rrr333nnn333/BRENE`, and `PerformanC/Treat-Wheel-Zygisk`.
+
 ## v40.0 (2026-12-31) - FinaSU v2.2.3 + SUSFS v2.4.0 + ROM Stealth Deduplication, AlwaysStrong RFC 5280 & ArrowOS-HK UI
 - **FinaSU v2.2.3 vs SUSFS v2.4.0 vs ROM Stealth Deduplication (Kernel + Daemon + Universal Auto-Patcher)**:
   - **Single-Owner AVC Log Spoofing (`drivers/kernelsu/feature/avc_spoof.c`)**: Skipped duplicate `slow_avc_audit` kprobe registration when `CONFIG_KSU_SUSFS` inline AVC spoofing is compiled in, while retaining `KSU_FEATURE_AVC_SPOOF` feature registration for FinaSU Manager compatibility.

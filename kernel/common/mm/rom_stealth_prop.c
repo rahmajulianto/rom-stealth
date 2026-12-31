@@ -74,7 +74,7 @@ struct stealth_iso_entry {
 	u32 owner_uid;
 };
 
-static DEFINE_SPINLOCK(stealth_lock);
+static DEFINE_RWLOCK(stealth_lock);
 static struct stealth_uid_entry g_uid_map[MAX_STEALTH_UIDS];
 static struct stealth_iso_entry g_iso_map[MAX_ISO_UIDS];
 static u32 g_hide_dev_uids[MAX_HIDE_ENROLLED];
@@ -117,9 +117,9 @@ static inline u32 rs_resolve_uid(u32 uid)
 	u32 res;
 	if ((uid % 100000U) < 90000U)
 		return uid;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	res = rs_resolve_uid_locked(uid);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -138,12 +138,12 @@ bool rom_stealth_is_hide_dev_current(void)
 	u32 uid;
 	unsigned long flags;
 	bool res;
-	if (cur_appid() < 10000U)
+	if (cur_appid() < 10000U || READ_ONCE(g_hide_dev_cnt) == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(cur_uid());
 	res = uid_in_list(uid, g_hide_dev_uids, g_hide_dev_cnt);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -152,12 +152,12 @@ bool rom_stealth_is_hide_applist_current(void)
 	u32 uid;
 	unsigned long flags;
 	bool res;
-	if (cur_appid() < 10000U)
+	if (cur_appid() < 10000U || READ_ONCE(g_hide_al_cnt) == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(cur_uid());
 	res = uid_in_list(uid, g_hide_al_uids, g_hide_al_cnt);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -166,12 +166,12 @@ bool rom_stealth_is_strict_applist_current(void)
 	u32 uid;
 	unsigned long flags;
 	bool res;
-	if (cur_appid() < 10000U)
+	if (cur_appid() < 10000U || READ_ONCE(g_strict_al_cnt) == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(cur_uid());
 	res = uid_in_list(uid, g_strict_al_uids, g_strict_al_cnt);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -180,12 +180,12 @@ bool rom_stealth_is_iso_storage_current(void)
 	u32 uid;
 	unsigned long flags;
 	bool res;
-	if (cur_appid() < 10000U)
+	if (cur_appid() < 10000U || READ_ONCE(g_iso_storage_cnt) == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(cur_uid());
 	res = uid_in_list(uid, g_iso_storage_uids, g_iso_storage_cnt);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -193,11 +193,11 @@ bool rom_stealth_is_hidden_pkg_appid(u32 appid)
 {
 	unsigned long flags;
 	bool res;
-	if (appid < 10000)
+	if (appid < 10000 || READ_ONCE(g_hidden_appid_cnt) == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	res = uid_in_list(appid, g_hidden_appids, g_hidden_appid_cnt);
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return res;
 }
 
@@ -215,7 +215,7 @@ long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg)
 			return -EINVAL;
 		if (cnt > 0 && uptr && copy_from_user(tmp, uptr, cnt * sizeof(u32)))
 			return -EFAULT;
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		if (cmd == RS_PRCTL_SET_HIDE_DEV) {
 			for (i = 0; i < (int)cnt; i++) g_hide_dev_uids[i] = tmp[i];
 			g_hide_dev_cnt = (int)cnt;
@@ -229,7 +229,7 @@ long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg)
 			for (i = 0; i < (int)cnt; i++) g_iso_storage_uids[i] = tmp[i];
 			g_iso_storage_cnt = (int)cnt;
 		}
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return 0;
 	} else if (cmd == RS_PRCTL_SET_HIDDEN_PKGS) {
 		u32 tmp[MAX_HIDDEN_PKGS];
@@ -239,10 +239,10 @@ long rom_stealth_dev_prctl(unsigned long cmd, unsigned long arg)
 			return -EINVAL;
 		if (cnt > 0 && uptr && copy_from_user(tmp, uptr, cnt * sizeof(u32)))
 			return -EFAULT;
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		for (i = 0; i < (int)cnt; i++) g_hidden_appids[i] = tmp[i];
 		g_hidden_appid_cnt = (int)cnt;
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return 0;
 	}
 	return -EINVAL;
@@ -1473,7 +1473,7 @@ static bool rs_lookup_uid_brand(u32 uid, char *out, size_t len)
 	if (!out || len == 0 || (uid % 100000U) < 10000U)
 		return false;
 	out[0] = '\0';
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].brand[0]) {
 			rs_strcopy(out, g_uid_map[i].brand, len);
@@ -1481,7 +1481,7 @@ static bool rs_lookup_uid_brand(u32 uid, char *out, size_t len)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -1726,7 +1726,7 @@ static void rs_adjust_statfs_kpath(const char *path, struct kstatfs *st)
 	if (!rs_is_data_or_storage_kpath(path))
 		return;
 
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
 			enrolled = true;
@@ -1735,7 +1735,7 @@ static void rs_adjust_statfs_kpath(const char *path, struct kstatfs *st)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 
 	if (!enrolled)
 		return;
@@ -1842,7 +1842,7 @@ bool stealth_is_enrolled_uid(u32 uid)
 	bool found = false;
 	if ((uid % 100000U) < 10000U)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
@@ -1850,7 +1850,7 @@ bool stealth_is_enrolled_uid(u32 uid)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -1859,7 +1859,7 @@ bool stealth_lookup_hw(u32 uid, char *out, size_t len)
 	unsigned long flags;
 	int i;
 	bool found = false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].hw[0]) {
@@ -1868,7 +1868,7 @@ bool stealth_lookup_hw(u32 uid, char *out, size_t len)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -1877,7 +1877,7 @@ bool stealth_lookup_soc_serial(u32 uid, char *out, size_t len)
 	unsigned long flags;
 	int i;
 	bool found = false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].soc_serial[0]) {
@@ -1886,7 +1886,7 @@ bool stealth_lookup_soc_serial(u32 uid, char *out, size_t len)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -1895,7 +1895,7 @@ bool stealth_lookup_boot_id(u32 uid, char *out, size_t len)
 	unsigned long flags;
 	int i;
 	bool found = false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].boot_id[0]) {
@@ -1904,7 +1904,7 @@ bool stealth_lookup_boot_id(u32 uid, char *out, size_t len)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -1969,7 +1969,7 @@ u64 rom_stealth_adjust_inode(struct super_block *sb, u64 ino)
 		return ino;
 
 	uid = cur_uid();
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
 			salt = 0x811c9dc5U;
@@ -1980,7 +1980,7 @@ u64 rom_stealth_adjust_inode(struct super_block *sb, u64 ino)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 
 	if (!salt)
 		return ino;
@@ -2006,7 +2006,7 @@ bool rom_stealth_get_mmc_cid(u32 uid, u32 out_cid[4])
 	if (!out_cid || (uid % 100000U) < 10000U)
 		return false;
 
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
 			h0 = 0x811c9dc5U;
@@ -2024,7 +2024,7 @@ bool rom_stealth_get_mmc_cid(u32 uid, u32 out_cid[4])
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 
 	if (!h0)
 		return false;
@@ -2050,7 +2050,7 @@ bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 	unsigned long flags;
 	int i;
 	bool found = false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].uptime_off > 0) {
@@ -2063,7 +2063,7 @@ bool stealth_lookup_uptime_off(u32 uid, u64 *out)
 		*out = g_global_uptime_off;
 		found = true;
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -2072,7 +2072,7 @@ bool stealth_lookup_ram_mb(u32 uid, u32 *out)
 	unsigned long flags;
 	int i;
 	bool found = false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].ram_mb > 0) {
@@ -2081,7 +2081,7 @@ bool stealth_lookup_ram_mb(u32 uid, u32 *out)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -2092,7 +2092,7 @@ bool stealth_lookup_storage_gb(u32 uid, u32 *out)
 	bool found = false;
 	if (!out)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].storage_gb > 0) {
@@ -2101,7 +2101,7 @@ bool stealth_lookup_storage_gb(u32 uid, u32 *out)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -2112,7 +2112,7 @@ bool stealth_lookup_sprop_path(u32 uid, char *out, size_t len)
 	bool found = false;
 	if (!out || len == 0)
 		return false;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	uid = rs_resolve_uid_locked(uid);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid && g_uid_map[i].sprop_path[0]) {
@@ -2121,7 +2121,7 @@ bool stealth_lookup_sprop_path(u32 uid, char *out, size_t len)
 			break;
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return found;
 }
 
@@ -2349,10 +2349,10 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 	kbuf[count] = 0;
 
 	if (strncmp(kbuf, "clear", 5) == 0) {
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		memset(g_uid_map, 0, sizeof(g_uid_map));
 		memset(g_iso_map, 0, sizeof(g_iso_map));
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
 	if (strncmp(kbuf, "iso:", 4) == 0) {
@@ -2364,7 +2364,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		    kstrtou32(t2, 10, &own_u) != 0 ||
 		    (iso_u % 100000U) < 90000U || (own_u % 100000U) < 10000U)
 			return -EINVAL;
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		for (i = 0; i < MAX_ISO_UIDS; i++) {
 			if (g_iso_map[i].used && g_iso_map[i].iso_uid == iso_u) {
 				slot = i;
@@ -2378,7 +2378,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 			g_iso_map[slot].iso_uid = iso_u;
 			g_iso_map[slot].owner_uid = own_u;
 		}
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
 	if (strncmp(kbuf, "iso_del:", 8) == 0) {
@@ -2387,7 +2387,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		char *t1 = strsep(&p, ":\n\r ");
 		if (!t1 || kstrtou32(t1, 10, &iso_u) != 0)
 			return -EINVAL;
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		for (i = 0; i < MAX_ISO_UIDS; i++) {
 			if (g_iso_map[i].used && g_iso_map[i].iso_uid == iso_u) {
 				g_iso_map[i].used = false;
@@ -2395,7 +2395,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 				g_iso_map[i].owner_uid = 0;
 			}
 		}
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
 	if (strncmp(kbuf, "global_uptime:", 14) == 0) {
@@ -2408,9 +2408,9 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 			return -EINVAL;
 		if (gu > 315360000ULL)
 			gu = 315360000ULL;
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		g_global_uptime_off = gu;
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
 	if (strncmp(kbuf, "hide_dev:", 9) == 0 ||
@@ -2430,7 +2430,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 			if (*tok && kstrtou32(tok, 10, &v) == 0 && v >= 10000U)
 				tmp[cnt++] = v;
 		}
-		spin_lock_irqsave(&stealth_lock, flags);
+		write_lock_irqsave(&stealth_lock, flags);
 		if (strncmp(kbuf, "hide_dev:", 9) == 0) {
 			for (i = 0; i < cnt; i++) g_hide_dev_uids[i] = tmp[i];
 			g_hide_dev_cnt = cnt;
@@ -2447,7 +2447,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 			for (i = 0; i < cnt; i++) g_hidden_appids[i] = tmp[i];
 			g_hidden_appid_cnt = cnt;
 		}
-		spin_unlock_irqrestore(&stealth_lock, flags);
+		write_unlock_irqrestore(&stealth_lock, flags);
 		return count;
 	}
 
@@ -2497,7 +2497,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		}
 	}
 
-	spin_lock_irqsave(&stealth_lock, flags);
+	write_lock_irqsave(&stealth_lock, flags);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
 		if (g_uid_map[i].used && g_uid_map[i].uid == uid) {
 			slot = i;
@@ -2518,7 +2518,7 @@ static ssize_t stealth_uid_map_write(struct file *file, const char __user *ubuf,
 		g_uid_map[slot].storage_gb = storage_gb;
 		rs_strcopy(g_uid_map[slot].brand, brand, sizeof(g_uid_map[slot].brand));
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	write_unlock_irqrestore(&stealth_lock, flags);
 	return count;
 }
 
@@ -2528,7 +2528,7 @@ static int stealth_uid_map_show(struct seq_file *m, void *v)
 	int i;
 	if (cur_uid() != 0 && cur_uid() != 1000)
 		return -EACCES;
-	spin_lock_irqsave(&stealth_lock, flags);
+	read_lock(&stealth_lock); (void)flags;
 	if (g_global_uptime_off > 0)
 		seq_printf(m, "global_uptime:%llu\n", g_global_uptime_off);
 	for (i = 0; i < MAX_STEALTH_UIDS; i++) {
@@ -2540,7 +2540,7 @@ static int stealth_uid_map_show(struct seq_file *m, void *v)
 				   g_uid_map[i].sprop_path, g_uid_map[i].storage_gb);
 		}
 	}
-	spin_unlock_irqrestore(&stealth_lock, flags);
+	read_unlock(&stealth_lock);
 	return 0;
 }
 
