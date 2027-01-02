@@ -2,17 +2,12 @@
 
 
 > **Latest Release (v40.0, 2026-12-31):** Complete **FinaSU v2.2.3 + SUSFS v2.4.0 + ROM Stealth Deduplication** (`avc_spoof` kprobe delegation, `sus_kstat` inode precedence across `stat`/`readdir`/`maps`, `setpriority`/`getpriority` symmetry, `/proc/version` SUSFS uname alignment), **AlwaysStrong RFC 5280 Hardening**, and **ArrowOS-HK UI Redesign**, verified live on `lavender` (Android 10, Linux `4.4.302-perf #28`) with **Duck Detector `2026.12.30 (Build 1310)` -> `0 Danger, 0 Warning, 22 Ready (Overview: Clear)`**.
-<img src="assets/banner.jpg" alt="ROM Stealth" width="100%" />
+<img src="assets/banner.png" alt="ROM Stealth" width="100%" />
 
 # ROM Stealth
 
 **Per-app multi-profile isolation and OS-level privacy stack for AOSP**
 
-[![Android](https://img.shields.io/badge/Android-10%20to%2014%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/COMPATIBILITY.md)
-[![Linux Kernel](https://img.shields.io/badge/Linux%20Kernel-4.4%20to%206.1%2B-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/KERNEL_GUIDE.md)
-[![Audit](https://img.shields.io/badge/stealthctl%20audit-80%2F80%20passed-22C55E?style=flat-square)](#quickstart)
-[![Tests](https://img.shields.io/badge/unit%20tests-21%2F21%20passing-22C55E?style=flat-square)](#testing)
-[![License](https://img.shields.io/badge/License-Apache%202.0-64748B?style=flat-square)](LICENSE)
 
 [Features](#what-it-does) • [Live Proof](#live-proof) • [Quickstart](#quickstart) • [Porting ke ROM HP Lain (ID)](docs/PORTING_OTHER_ROM.md) • [Kernel Guide (ID)](docs/KERNEL_GUIDE.md) • [Compatibility](docs/COMPATIBILITY.md) • [Changelog](CHANGELOG.md)
 
